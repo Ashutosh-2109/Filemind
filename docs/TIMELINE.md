@@ -31,3 +31,12 @@
   - Implemented `app/retrieval/embeddings.py` (`SentenceTransformerEmbedder` with `BAAI/bge-small-en-v1.5` query instruction prefix + `CrossEncoderReranker`), `app/retrieval/vector_store.py` (`NumpyVectorStore` with atomic `.npy` saves, chunked `argpartition` top-K, `remove_ids`, and `reconstruct`), `app/indexing/vector_sync.py` (`VectorIndexSynchronizer`), and `app/retrieval/hybrid.py` (`HybridRetriever` with RRF fusion, metadata filters, and file grouping).
   - Verified full test suite including real `BAAI/bge-small-en-v1.5` inference on RTX 5050 CUDA against `tests/fixtures/sample_corpus/`.
 - **Outcome**: Milestone 3 complete and verified. Ready for **Milestone 4 (Conversational Agent Orchestrator, Ollama LLM & Safe Document Opening)** upon user approval.
+
+## 2026-11-29 — Session 5: Milestone 4 — Ollama (`qwen2.5:7b` Q4_K_M), Conversational Orchestrator & Previews
+- **Activities**:
+  - Updated repo-local Git author email to `ashutoshchandrakantpandey2@gmail.com` (`Ashutosh-2109`) for GitHub contribution attribution on Milestone 4+ commits.
+  - Installed Ollama `0.40.19` locally and pulled `qwen2.5:7b` (`7.6B`, `Q4_K_M`, ~4.7 GB).
+  - Implemented `LLMConfig`, `OllamaClient` (`app/agent/llm_client.py` with loopback-only enforcement), `ConversationState` (`app/agent/state.py`), `read_document_preview` (`app/filesystem/preview.py` with exact PDF page extraction), honest `navigated_to_page` reporting in `LocalFilesystemOps.open_document`, `list_recent_files` / `fetch_top_chunks_for_file` in `IndexStore`, `AgentOrchestrator` (`app/agent/orchestrator.py`), and interactive CLI (`app/agent/cli.py`).
+  - Verified live `BAAI/bge-small-en-v1.5` + `qwen2.5:7b` GPU inference on RTX 5050 (~4.7 GB VRAM total used, ~32.9 tok/s) and fixed deterministic SQLite connection closing (`connect` context manager) so Windows temp DB cleanup never hits WinError 32.
+  - Verified all 28 Milestone 1–4 pytest tests pass.
+- **Outcome**: Milestone 4 complete and verified. Ready for **Milestone 5 (Duplicate & Similar Document Detection + Automatic Topic Organization)** upon user approval.

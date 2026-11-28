@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 @dataclass(frozen=True)
@@ -40,8 +41,17 @@ class AuditLogger:
         conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with self._transaction() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS audit_log (
@@ -78,7 +88,7 @@ class AuditLogger:
         dst = str(destination_path) if destination_path is not None else None
         payload = json.dumps(details or {}, ensure_ascii=False)
 
-        with self._connect() as conn:
+        with self._transaction() as conn:
             cursor = conn.execute(
                 """
                 INSERT INTO audit_log (
@@ -92,7 +102,7 @@ class AuditLogger:
 
     def list_recent(self, limit: int = 50) -> list[AuditEntry]:
         """Return most recent audit entries newest-first."""
-        with self._connect() as conn:
+        with self._transaction() as conn:
             rows = conn.execute(
                 """
                 SELECT id, timestamp_utc, actor, operation, source_path,

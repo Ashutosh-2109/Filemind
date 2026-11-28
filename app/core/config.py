@@ -59,6 +59,19 @@ class RetrievalConfig:
 
 
 @dataclass(frozen=True)
+class LLMConfig:
+    """Local Ollama LLM runtime settings."""
+
+    provider: str = "ollama"
+    base_url: str = "http://127.0.0.1:11434"
+    model: str = "qwen2.5:7b"
+    timeout_seconds: float = 120.0
+    temperature: float = 0.2
+    num_ctx: int = 4096
+    keep_alive: str = "5m"
+
+
+@dataclass(frozen=True)
 class MCPConfig:
     """STDIO MCP server startup configuration."""
 
@@ -79,6 +92,7 @@ class FilemindConfig:
     storage: StorageConfig = field(default_factory=StorageConfig)
     indexing: IndexingConfig = field(default_factory=IndexingConfig)
     retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
+    llm: LLMConfig = field(default_factory=LLMConfig)
     mcp: MCPConfig = field(default_factory=MCPConfig)
 
     def resolve_storage_path(self, relative_or_abs: Path) -> Path:
@@ -118,6 +132,7 @@ def load_config(
     storage_raw = raw.get("storage") or {}
     idx_raw = raw.get("indexing") or {}
     ret_raw = raw.get("retrieval") or {}
+    llm_raw = raw.get("llm") or {}
     mcp_raw = raw.get("mcp") or {}
 
     return FilemindConfig(
@@ -150,6 +165,15 @@ def load_config(
             embedding_dim=int(ret_raw.get("embedding_dim", 384)),
             reranker_model=str(ret_raw.get("reranker_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")),
             use_reranker=bool(ret_raw.get("use_reranker", False)),
+        ),
+        llm=LLMConfig(
+            provider=str(llm_raw.get("provider", "ollama")),
+            base_url=str(llm_raw.get("base_url", "http://127.0.0.1:11434")),
+            model=str(llm_raw.get("model", "qwen2.5:7b")),
+            timeout_seconds=float(llm_raw.get("timeout_seconds", 120.0)),
+            temperature=float(llm_raw.get("temperature", 0.2)),
+            num_ctx=int(llm_raw.get("num_ctx", 4096)),
+            keep_alive=str(llm_raw.get("keep_alive", "5m")),
         ),
         mcp=MCPConfig(
             command=str(mcp_raw.get("command", "npx")),

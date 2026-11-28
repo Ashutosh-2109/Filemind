@@ -48,13 +48,13 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 ---
 
 ## Milestone 4: Conversational Agent, Local LLM & Document Opening
-- [ ] Install/verify Ollama and pull approved lightweight local model
-- [ ] Implement `AgentOrchestrator` with `ConversationState` (`last_results` context)
-- [ ] Implement deterministic follow-up resolver (*"open the second one"*, *"find section about..."*)
-- [ ] Implement grounded multi-document comparison & citation formatting
-- [ ] Implement human approval gate for any mutating request
-- [ ] Implement verified document opening + in-app page/snippet preview fallback
-- [ ] Verify all 9 core query workflows via CLI harness & automated tests
+- [x] Install/verify Ollama (`0.40.19`) and pull `qwen2.5:7b` (`Q4_K_M`, 7.6B params)
+- [x] Implement `AgentOrchestrator` (`app/agent/orchestrator.py`) with `ConversationState` (`last_results` context)
+- [x] Implement deterministic follow-up resolver (*"open the second one"*, *"find section about..."*)
+- [x] Implement grounded multi-document comparison & citation formatting (`OllamaClient` + `<untrusted_document_content>` fences)
+- [x] Implement human approval gate for any mutating request (`PendingAction` + `confirm`/`cancel`)
+- [x] Implement verified document opening + in-app page/snippet preview fallback (`app/filesystem/preview.py`)
+- [x] Verify all core query workflows via automated tests (`28/28` passing) and live `bge-small-en-v1.5` + `qwen2.5:7b` GPU smoke check
 
 ---
 

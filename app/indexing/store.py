@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence
+from typing import Iterator, Sequence
 
 from app.document_processing.models import DocumentChunk
 
@@ -78,14 +79,19 @@ class IndexStore:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_schema()
 
-    def connect(self) -> sqlite3.Connection:
-        """Open a SQLite connection configured with WAL mode and foreign keys."""
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """Open a SQLite connection configured with WAL mode and close deterministically."""
         conn = sqlite3.connect(self.database_path, timeout=15.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        return conn
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self.connect() as conn:
@@ -628,6 +634,87 @@ class IndexStore:
         with self.connect() as conn:
             conn.execute("UPDATE chunks SET embedded = 0;")
             conn.execute("DELETE FROM vector_tombstones;")
+
+    def get_file_by_id(self, file_id: int) -> FileRecord | None:
+        """Fetch an active or historical FileRecord by its primary key ID."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM files WHERE id = ?;", (file_id,)).fetchone()
+            return self._row_to_file(row) if row else None
+
+    def list_recent_files(
+        self,
+        *,
+        limit: int = 10,
+        extensions: Sequence[str] | None = None,
+        modified_after_ns: int | None = None,
+    ) -> list[FileRecord]:
+        """Return active indexed files sorted by modification timestamp descending."""
+        if limit <= 0:
+            return []
+        where_clauses = ["status = 'indexed'"]
+        params: list[object] = []
+
+        if extensions:
+            norm_exts = [
+                ext.casefold() if ext.startswith(".") else f".{ext.casefold()}"
+                for ext in extensions
+            ]
+            placeholders = ", ".join("?" for _ in norm_exts)
+            where_clauses.append(f"ext IN ({placeholders})")
+            params.extend(norm_exts)
+
+        if modified_after_ns is not None:
+            where_clauses.append("mtime_ns >= ?")
+            params.append(modified_after_ns)
+
+        params.append(limit)
+        where_sql = " AND ".join(where_clauses)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM files WHERE {where_sql} ORDER BY mtime_ns DESC LIMIT ?;",
+                params,
+            ).fetchall()
+            return [self._row_to_file(r) for r in rows]
+
+    def fetch_top_chunks_for_file(self, file_id: int, *, limit: int = 4) -> list[ChunkDetails]:
+        """Return ordered chunks belonging to one indexed file for previews/comparisons."""
+        if limit <= 0:
+            return []
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    c.id AS chunk_id,
+                    f.id AS file_id,
+                    f.path AS path,
+                    f.filename AS filename,
+                    f.ext AS ext,
+                    c.page_or_section AS page_or_section,
+                    c.text AS text,
+                    f.mtime_ns AS mtime_ns,
+                    f.size_bytes AS size_bytes
+                FROM chunks AS c
+                JOIN files AS f ON f.id = c.file_id
+                WHERE c.file_id = ? AND f.status = 'indexed'
+                ORDER BY c.chunk_index ASC
+                LIMIT ?;
+                """,
+                (file_id, limit),
+            ).fetchall()
+        return [
+            ChunkDetails(
+                chunk_id=int(r["chunk_id"]),
+                file_id=int(r["file_id"]),
+                path=str(r["path"]),
+                filename=str(r["filename"]),
+                ext=str(r["ext"]),
+                page_or_section=str(r["page_or_section"]) if r["page_or_section"] else None,
+                text=str(r["text"]),
+                mtime_ns=int(r["mtime_ns"]),
+                size_bytes=int(r["size_bytes"]),
+            )
+            for r in rows
+        ]
 
     def fetch_chunk_details(
         self,

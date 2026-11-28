@@ -30,6 +30,7 @@ class OpenDocumentResult:
     opened: bool
     path: Path
     message: str
+    navigated_to_page: bool = False
 
 
 OpenerFunc = Callable[[str], None]
@@ -61,10 +62,16 @@ class LocalFilesystemOps:
         self._opener = opener or _default_os_open
         self._trash_fn = trash_fn or send2trash
 
-    def open_document(self, target: str | Path, *, actor: str = "agent") -> OpenDocumentResult:
+    def open_document(
+        self,
+        target: str | Path,
+        *,
+        page: int | None = None,
+        actor: str = "agent",
+    ) -> OpenDocumentResult:
         """Open a validated, non-executable document via Windows default association.
 
-        Never claims success if validation or OS launch fails.
+        Never claims success or page-level navigation if not verified.
         """
         validated = self.path_guard.validate_open_target(target)
         try:
@@ -76,12 +83,13 @@ class LocalFilesystemOps:
                 source_path=validated,
                 approval_status="not_required_read",
                 outcome="failed",
-                details={"error": str(exc)},
+                details={"error": str(exc), "requested_page": page},
             )
             return OpenDocumentResult(
                 opened=False,
                 path=validated,
                 message=f"Failed to open '{validated.name}': {exc}",
+                navigated_to_page=False,
             )
 
         self.audit_logger.log_event(
@@ -90,11 +98,22 @@ class LocalFilesystemOps:
             source_path=validated,
             approval_status="not_required_read",
             outcome="success",
+            details={"requested_page": page, "navigated_to_page": False},
         )
+        if page is not None:
+            msg = (
+                f"Opened '{validated.name}' with the default Windows application "
+                f"(direct jump to Page {page} is not verified via default shell open; "
+                "use the preview snippet below)."
+            )
+        else:
+            msg = f"Opened '{validated.name}' with the default Windows application."
+
         return OpenDocumentResult(
             opened=True,
             path=validated,
-            message=f"Opened '{validated.name}' with the default Windows application.",
+            message=msg,
+            navigated_to_page=False,
         )
 
     def copy_file(

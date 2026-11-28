@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 3 Complete & Verified (Security Layer, STDIO MCP Client, Extractors, Incremental Indexer, SQLite FTS5, `BAAI/bge-small-en-v1.5` CUDA Embeddings, `NumpyVectorStore` [not using FAISS], and Hybrid RRF Retrieval). Next up: **Milestone 4 (Conversational Agent Orchestrator, Ollama LLM & Safe Opening)**.
+> **Project Status:** Milestone 4 Complete & Verified (Conversational `AgentOrchestrator`, local `Ollama` + `qwen2.5:7b` `Q4_K_M`, PDF/Text Previews, Honest OS Opening, and Interactive CLI passing 28/28 tests). Next up: **Milestone 5 (Duplicate Detection & Automatic Topic Organization)**.
 
 Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -91,6 +91,16 @@ npm install
 
 ### Configuration
 Copy [config/settings.example.yaml](config/settings.example.yaml) to `config/local_settings.yaml` (gitignored) and add only explicit folders you wish to expose in `approved_roots`. Keep `security.read_only: true` unless testing approved modifications.
+
+### Running the Interactive CLI (Milestone 4)
+
+```powershell
+# Runs on tests/fixtures/sample_corpus by default if approved_roots is empty
+.\.venv\Scripts\python.exe -m app.agent.cli
+
+# Or point explicitly to one or more approved folders
+.\.venv\Scripts\python.exe -m app.agent.cli --root "C:\path\to\your\study_folder"
+```
 
 ### Running Tests
 

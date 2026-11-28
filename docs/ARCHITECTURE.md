@@ -145,15 +145,15 @@ Stores normalized schema across:
 
 ## 5. Agent Orchestration & Conversational Memory
 
-### Initial Orchestration Design (Proposed: Plain Python State Machine)
-Instead of pulling in LangGraph prematurely, Milestones 1–4 implement a transparent Python `AgentOrchestrator`:
-- **`ConversationState`**: Holds chat turns, active directory scope, and `last_results: list[SearchResult]` (mapping ordinal references like *"the second one"* or *"these three documents"* deterministically to verified `file_id` and `path`).
-- **Tool Router**: Selects between:
-  - Hybrid Retrieval (`search_documents`, `search_within_document`, `find_recent_files`).
-  - MCP Read Tools (`list_directory`, `get_file_info`, `read_text_file`).
-  - Analysis Engines (`find_duplicates`, `find_similar_documents`, `list_topics`).
-  - Local LLM (Ollama) for query reformulation, multi-document comparison/synthesis, and natural responses grounded strictly in retrieved snippets.
-  - Gated Mutations (`move_file`, `create_directory`, `copy_file`, `safe_delete`) -> emits a `PendingApproval` object and halts execution until the user confirms in UI/CLI.
+### Orchestration Design (Implemented: Plain Python State Machine — ADR-006)
+Milestones 1–4 implement a transparent Python `AgentOrchestrator` (`app/agent/orchestrator.py`):
+- **`ConversationState`** (`app/agent/state.py`): Holds bounded chat turns, `active_file`, `last_results: list[ResultReference]` (mapping ordinal references like *"the second one"* or *"these three documents"* deterministically to verified `file_id` and `path`), and `pending_action`.
+- **Tool Router**: Dispatches across:
+  - Hybrid Retrieval (`HybridRetriever`, intra-document `file_id` section search, `IndexStore.list_recent_files`).
+  - MCP Read Tools (`FilesystemMCPClient`: `list_directory`, `list_allowed_directories`, `get_file_info`).
+  - Document Preview & Opening (`read_document_preview` for exact PDF page/text previews + `LocalFilesystemOps.open_document` with honest launch verification).
+  - Local LLM (`OllamaClient` on `127.0.0.1:11434` running `qwen2.5:7b` `Q4_K_M`, `num_ctx=4096`) for grounded synthesis and multi-document comparison using `<untrusted_document_content>` fences.
+  - Gated Mutations (`move_file`, `create_directory`, `safe_delete`) -> records a `PendingAction` and pauses until the user explicitly confirms (`confirm`/`cancel`) through `ApprovalGate`.
 - **Future Evaluation**: Re-evaluate **LangGraph** once multi-step interactive planning graphs and cross-session durable workflow checkpoints become beneficial (Milestone 5/7).
 
 ---

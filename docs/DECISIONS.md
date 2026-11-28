@@ -85,13 +85,11 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 
 ---
 
-## ADR-007: Local LLM Runtime & Model Sizing (Ollama)
-- **Status**: **Open / Action Needed Before M4** (Awaiting user decision).
-- **Environment Finding**: `ollama` CLI was not found on `PATH` or standard Windows install locations, though `C:\Users\Ashutosh Pandey\.ollama\models` exists (empty).
-- **Trade-offs on 8 GB VRAM + 15.3 GB RAM**:
-  - **Option A (`qwen2.5:7b-instruct` Q4_K_M, ~4.7 GB VRAM)**: Stronger reasoning and tool-calling accuracy; fits inside 8 GB VRAM alongside `bge-small-en-v1.5` if VRAM is managed cleanly.
-  - **Option B (`qwen2.5:3b` / `llama3.2:3b` Q4_K_M, ~2.0–2.5 GB VRAM)**: Very fast response times and large VRAM safety margin during simultaneous indexing + chat.
-- **Decision Needed**: User approval to install/verify Ollama before Milestone 4 and preference between 3B (speed/headroom) vs. 7B (stronger tool calling/comparison).
+## ADR-007: Local LLM Runtime & Model Sizing (Ollama + Qwen 2.5 7B Q4_K_M)
+- **Status**: **Approved** (2026-11-29: user approved installing Ollama locally and selected `qwen2.5:7b` Q4_K_M).
+- **Hardware Fit (8 GB VRAM RTX 5050 + 15.3 GB RAM)**:
+  - **`qwen2.5:7b` (`Q4_K_M`, ~4.7 GB VRAM)** runs on GPU alongside `BAAI/bge-small-en-v1.5` (~0.2–0.4 GB VRAM) when context window is bounded (`num_ctx=4096`) and Ollama unloads when idle (`keep_alive="5m"`).
+  - Strong tool-calling, structured JSON intent parsing, and multi-document comparison quality without paid cloud APIs.
 
 ---
 
