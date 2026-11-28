@@ -29,11 +29,11 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 ---
 
 ## Milestone 2: Extraction & Persistent Incremental Indexing
-- [ ] Implement SQLite schema (`approved_roots`, `files`, `chunks`, `chunks_fts`, `indexing_runs`, `audit_log`)
-- [ ] Implement format extractors (`txt/md/code`, `PyMuPDF`, `python-docx`, `python-pptx`, `openpyxl`)
-- [ ] Implement section-aware chunker with page/slide/sheet provenance
-- [ ] Implement incremental scanner (exclusion rules, size cap, OneDrive placeholder check, SHA-256 hashing, move detection, checkpoints, pause/resume, failed-file retry tracking)
-- [ ] Write and pass incremental indexing & FTS5 keyword search tests
+- [x] Implement SQLite schema (`approved_roots`, `files`, `chunks`, `chunks_fts`, `vector_tombstones`, `indexing_runs`)
+- [x] Implement format extractors (`txt/md/code`, `PyMuPDF`, `python-docx`, `python-pptx`, `openpyxl`)
+- [x] Implement section-aware chunker with page/slide/sheet provenance
+- [x] Implement incremental scanner (exclusion rules, size cap, OneDrive placeholder check, SHA-256 hashing, move detection, checkpoints, pause/resume, failed-file retry tracking)
+- [x] Write and pass incremental indexing & FTS5 keyword search tests (`FTSKeywordSearcher`)
 
 ---
 

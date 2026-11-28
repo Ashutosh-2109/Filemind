@@ -14,3 +14,12 @@
   - Implemented `app/mcp/client.py` (`FilesystemMCPClient` + `MCPConnectedSession`) and `app/filesystem/local_ops.py` (`open_document`, `copy_file`, `safe_delete` via `send2trash`).
   - Created synthetic test corpus under `tests/fixtures/sample_corpus/` and passed all 14 unit and live STDIO MCP tests via `pytest`.
 - **Outcome**: Milestone 1 complete and verified. Ready to plan/implement **Milestone 2 (Document Extraction & Persistent Incremental Indexing)** upon user go-ahead.
+
+## 2026-11-28 — Session 3: Milestone 2 — Extraction, SQLite WAL/FTS5 & Incremental Indexing
+- **Activities**:
+  - Added Milestone 2 extraction dependencies (`pymupdf`, `python-docx`, `python-pptx`, `openpyxl`) to `requirements.txt` and installed into `.venv`.
+  - Implemented `app/document_processing/` (`models.py`, `extractors.py`, `chunker.py`) supporting plain text/code, PDF (`pymupdf` with page labels + `needs_ocr` detection for scanned PDFs), DOCX (heading/table-aware order), PPTX (slides + speaker notes), and XLSX (`read_only=True` streaming), plus section-preserving overlapping chunking.
+  - Implemented `app/indexing/` (`store.py`, `hashing.py`, `win_attributes.py`, `scanner.py`) with SQLite WAL + FTS5 (`porter unicode61`), `vector_tombstones` for M3 sync, Windows cloud-placeholder skip, streaming SHA-256, `size`/`mtime_ns` fast skip, SHA-256 move detection, deletion reconciliation, checkpointing, pause/resume, and failed-file retry capping.
+  - Implemented `app/retrieval/keyword.py` (`FTSKeywordSearcher`, BM25 filename+text weighting, safe query sanitization, extension & recency filtering).
+  - Wrote and passed unit & integration tests across extractors, chunker, incremental indexer lifecycle, and FTS5 keyword retrieval (`21/21` pytest cases passing).
+- **Outcome**: Milestone 2 complete and verified. Ready for **Milestone 3 (BGE Embeddings, FAISS Vector Index & Hybrid Search + Reranking)** upon user approval.

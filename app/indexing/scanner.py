@@ -1,0 +1,346 @@
+"""Incremental filesystem scanner with SHA-256 move detection, checkpoints, and pause/resume."""
+
+from __future__ import annotations
+
+import os
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from app.core.config import IndexingConfig
+from app.core.path_guard import PathGuard, PathSecurityError
+from app.document_processing.chunker import SectionAwareChunker
+from app.document_processing.extractors import ExtractionError, ExtractorRegistry
+from app.indexing.hashing import compute_sha256
+from app.indexing.store import IndexStore, normalize_win_path
+from app.indexing.win_attributes import is_cloud_placeholder
+
+
+@dataclass
+class IndexingProgress:
+    """Live progress and summary counters for an indexing run."""
+
+    run_id: int
+    status: str = "running"
+    files_scanned: int = 0
+    files_indexed: int = 0
+    files_skipped_unchanged: int = 0
+    files_moved: int = 0
+    files_deleted: int = 0
+    files_failed: int = 0
+    files_needs_ocr: int = 0
+    files_skipped_limit_or_cloud: int = 0
+    current_path: str | None = None
+
+
+ProgressCallback = Callable[[IndexingProgress], None]
+
+
+class IncrementalIndexer:
+    """Scans approved roots directly via Python I/O, indexing only changed content."""
+
+    def __init__(
+        self,
+        store: IndexStore,
+        path_guard: PathGuard,
+        *,
+        extractors: ExtractorRegistry | None = None,
+        chunker: SectionAwareChunker | None = None,
+        config: IndexingConfig | None = None,
+        checkpoint_batch_size: int = 20,
+        max_retries: int = 2,
+    ) -> None:
+        self.store = store
+        self.path_guard = path_guard
+        self.extractors = extractors or ExtractorRegistry()
+        self.config = config or IndexingConfig()
+        self.chunker = chunker or SectionAwareChunker(
+            chunk_size_chars=self.config.chunk_size_chars,
+            chunk_overlap_chars=self.config.chunk_overlap_chars,
+        )
+        self.checkpoint_batch_size = max(1, checkpoint_batch_size)
+        self.max_retries = max(0, max_retries)
+
+    def _discover_root_files(self, root: Path) -> list[Path]:
+        """Walk one approved root iteratively using os.scandir and PathGuard filters."""
+        discovered: list[Path] = []
+        stack: list[Path] = [root]
+
+        while stack:
+            current_dir = stack.pop()
+            try:
+                with os.scandir(current_dir) as it:
+                    entries = sorted(it, key=lambda e: e.name.casefold())
+            except OSError:
+                continue
+
+            subdirs: list[Path] = []
+            for entry in entries:
+                entry_path = Path(entry.path)
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    is_file = entry.is_file(follow_symlinks=False)
+                except OSError:
+                    continue
+
+                if is_dir:
+                    try:
+                        validated_dir = self.path_guard.validate_path(
+                            entry_path, must_exist=True, allow_dir=True, allow_file=False
+                        )
+                        subdirs.append(validated_dir)
+                    except PathSecurityError:
+                        continue
+                elif is_file:
+                    if not self.extractors.supports(entry_path):
+                        continue
+                    try:
+                        validated_file = self.path_guard.validate_path(
+                            entry_path, must_exist=True, allow_dir=False, allow_file=True
+                        )
+                        discovered.append(validated_file)
+                    except PathSecurityError:
+                        continue
+
+            # Push in reverse sorted order so stack pop visits lexicographically.
+            stack.extend(reversed(subdirs))
+
+        return discovered
+
+    def _flush_checkpoint(self, progress: IndexingProgress) -> None:
+        self.store.update_run_checkpoint(
+            progress.run_id,
+            files_scanned=progress.files_scanned,
+            files_indexed=progress.files_indexed,
+            files_skipped_unchanged=progress.files_skipped_unchanged,
+            files_moved=progress.files_moved,
+            files_deleted=progress.files_deleted,
+            files_failed=progress.files_failed,
+            last_checkpoint_path=progress.current_path,
+        )
+
+    def index_all(
+        self,
+        *,
+        pause_event: threading.Event | None = None,
+        progress_callback: ProgressCallback | None = None,
+        force_retry_failed: bool = False,
+        notes: str | None = None,
+    ) -> IndexingProgress:
+        """Run an incremental, checkpointed index pass across all approved roots."""
+        if not self.path_guard.approved_roots:
+            raise ValueError("Cannot index without at least one approved root directory.")
+
+        run_id = self.store.start_run(notes=notes)
+        progress = IndexingProgress(run_id=run_id)
+        max_bytes = self.config.max_file_size_mb * 1024 * 1024
+        seen_by_root: dict[int, set[str]] = {}
+
+        try:
+            for root in self.path_guard.approved_roots:
+                root_id = self.store.ensure_root(root)
+                seen_norm_paths: set[str] = set()
+                seen_by_root[root_id] = seen_norm_paths
+
+                for file_path in self._discover_root_files(root):
+                    if pause_event is not None and pause_event.is_set():
+                        progress.status = "paused"
+                        self._flush_checkpoint(progress)
+                        self.store.finish_run(run_id, status="paused")
+                        return progress
+
+                    progress.current_path = str(file_path)
+                    progress.files_scanned += 1
+                    norm_path = normalize_win_path(file_path)
+                    seen_norm_paths.add(norm_path)
+
+                    self._process_single_file(
+                        root_id=root_id,
+                        file_path=file_path,
+                        norm_path=norm_path,
+                        max_bytes=max_bytes,
+                        force_retry_failed=force_retry_failed,
+                        progress=progress,
+                    )
+
+                    if progress.files_scanned % self.checkpoint_batch_size == 0:
+                        self._flush_checkpoint(progress)
+                    if progress_callback is not None:
+                        progress_callback(progress)
+
+            # Reconcile deleted files only after completing a full unpaused pass.
+            for root_id, seen_norm_paths in seen_by_root.items():
+                active = self.store.list_active_files_under_root(root_id)
+                missing_ids = [
+                    rec.id
+                    for rec in active
+                    if rec.norm_path not in seen_norm_paths and not Path(rec.path).exists()
+                ]
+                if missing_ids:
+                    progress.files_deleted += self.store.mark_files_deleted(missing_ids)
+
+            progress.status = "completed"
+            self._flush_checkpoint(progress)
+            self.store.finish_run(run_id, status="completed")
+            if progress_callback is not None:
+                progress_callback(progress)
+            return progress
+        except Exception:
+            progress.status = "failed"
+            self._flush_checkpoint(progress)
+            self.store.finish_run(run_id, status="failed")
+            raise
+
+    def _process_single_file(
+        self,
+        *,
+        root_id: int,
+        file_path: Path,
+        norm_path: str,
+        max_bytes: int,
+        force_retry_failed: bool,
+        progress: IndexingProgress,
+    ) -> None:
+        try:
+            st = file_path.stat()
+        except OSError as exc:
+            self.store.mark_file_status(
+                root_id=root_id,
+                path=file_path,
+                size_bytes=0,
+                mtime_ns=0,
+                status="failed",
+                run_id=progress.run_id,
+                error_message=str(exc),
+                increment_retry=True,
+            )
+            progress.files_failed += 1
+            return
+
+        size_bytes = int(st.st_size)
+        mtime_ns = int(st.st_mtime_ns)
+
+        if self.config.skip_cloud_placeholders and is_cloud_placeholder(file_path):
+            self.store.mark_file_status(
+                root_id=root_id,
+                path=file_path,
+                size_bytes=size_bytes,
+                mtime_ns=mtime_ns,
+                status="skipped_cloud",
+                run_id=progress.run_id,
+                error_message="Skipped OneDrive/cloud-only placeholder file.",
+            )
+            progress.files_skipped_limit_or_cloud += 1
+            return
+
+        if size_bytes > max_bytes:
+            self.store.mark_file_status(
+                root_id=root_id,
+                path=file_path,
+                size_bytes=size_bytes,
+                mtime_ns=mtime_ns,
+                status="skipped_size",
+                run_id=progress.run_id,
+                error_message=f"File exceeds max_file_size_mb ({self.config.max_file_size_mb} MB).",
+            )
+            progress.files_skipped_limit_or_cloud += 1
+            return
+
+        existing = self.store.get_file_by_norm_path(norm_path)
+        if existing is not None and existing.size_bytes == size_bytes and existing.mtime_ns == mtime_ns:
+            if existing.status == "indexed":
+                progress.files_skipped_unchanged += 1
+                return
+            if existing.status == "needs_ocr" and not force_retry_failed:
+                progress.files_needs_ocr += 1
+                progress.files_skipped_unchanged += 1
+                return
+            if (
+                existing.status == "failed"
+                and not force_retry_failed
+                and existing.retry_count >= self.max_retries
+            ):
+                progress.files_failed += 1
+                return
+
+        try:
+            sha256 = compute_sha256(file_path)
+        except OSError as exc:
+            self.store.mark_file_status(
+                root_id=root_id,
+                path=file_path,
+                size_bytes=size_bytes,
+                mtime_ns=mtime_ns,
+                status="failed",
+                run_id=progress.run_id,
+                error_message=f"Failed reading file for SHA-256: {exc}",
+                increment_retry=True,
+            )
+            progress.files_failed += 1
+            return
+
+        # Fast path 1: same path had only mtime touched without content change.
+        if (
+            existing is not None
+            and existing.status == "indexed"
+            and existing.sha256 == sha256
+        ):
+            self.store.touch_file_mtime(existing.id, mtime_ns, progress.run_id)
+            progress.files_skipped_unchanged += 1
+            return
+
+        # Fast path 2: file was moved/renamed from a previous path that no longer exists.
+        for candidate in self.store.find_files_by_sha256(sha256, exclude_norm_path=norm_path):
+            if not Path(candidate.path).exists():
+                self.store.reattach_moved_file(
+                    file_id=candidate.id,
+                    root_id=root_id,
+                    new_path=file_path,
+                    mtime_ns=mtime_ns,
+                    run_id=progress.run_id,
+                )
+                progress.files_moved += 1
+                return
+
+        # Extract, chunk, and persist newly added or modified content.
+        try:
+            extracted = self.extractors.extract(file_path)
+            if extracted.status == "needs_ocr":
+                self.store.mark_file_status(
+                    root_id=root_id,
+                    path=file_path,
+                    size_bytes=size_bytes,
+                    mtime_ns=mtime_ns,
+                    status="needs_ocr",
+                    run_id=progress.run_id,
+                    sha256=sha256,
+                    error_message=extracted.warning,
+                )
+                progress.files_needs_ocr += 1
+                return
+
+            chunks = self.chunker.chunk_document(extracted)
+            self.store.upsert_indexed_file(
+                root_id=root_id,
+                path=file_path,
+                size_bytes=size_bytes,
+                mtime_ns=mtime_ns,
+                sha256=sha256,
+                chunks=chunks,
+                run_id=progress.run_id,
+            )
+            progress.files_indexed += 1
+        except (ExtractionError, OSError) as exc:
+            self.store.mark_file_status(
+                root_id=root_id,
+                path=file_path,
+                size_bytes=size_bytes,
+                mtime_ns=mtime_ns,
+                status="failed",
+                run_id=progress.run_id,
+                sha256=sha256,
+                error_message=str(exc),
+                increment_retry=True,
+            )
+            progress.files_failed += 1

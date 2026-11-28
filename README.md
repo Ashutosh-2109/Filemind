@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 1 Complete & Verified (Security Layer, Audit Log, STDIO MCP Client, and Safe Local Operations passing 14/14 tests). Next up: **Milestone 2 (Document Extraction & Persistent Incremental Indexing)**.
+> **Project Status:** Milestone 2 Complete & Verified (Security Layer, STDIO MCP Client, Document Extractors, Checkpointed Incremental Indexer, and SQLite FTS5 BM25 Search passing 21/21 tests). Next up: **Milestone 3 (`BAAI/bge-small-en-v1.5` Embeddings, FAISS & Hybrid Retrieval)**.
 
 **Filemind** is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -71,7 +71,7 @@ File System Agent/                 # Workspace root (Filemind)
 
 ---
 
-## Setup & Verification (Milestone 1)
+## Setup & Verification (Milestone 2)
 
 ### Prerequisites
 - **Python 3.12** (installed alongside existing system Pythons via `py -3.12`)
