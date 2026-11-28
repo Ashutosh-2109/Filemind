@@ -13,18 +13,18 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 - [x] Rename project to **Filemind** and update living documentation suite (`README.md` + `docs/*.md`)
 - [x] Obtain approval for Python 3.12 upgrade, `BAAI/bge-small-en-v1.5`, and GitHub repo `Ashutosh-2109/Filemind.git`
 - [x] Initialize isolated `.git` repository, `.gitignore`, and push documentation baseline to `origin/main`
-- [!] Obtain explicit sign-off on remaining proposed stack items (SQLite+FTS5+FAISS, plain Python orchestration, M1 package install) to begin Milestone 1
+- [x] Obtain explicit sign-off on proposed stack and permission to begin Milestone 1
 
 ---
 
 ## Milestone 1: Scaffolding, Security Layer & MCP Integration
-- [ ] Install/verify Python 3.12 and create dedicated `.venv` with Milestone 1 dependencies
-- [ ] Implement `app/core/config.py`, `app/core/path_guard.py`, and `app/core/audit_log.py`
-- [ ] Implement `app/mcp/client.py` (STDIO connection to `@modelcontextprotocol/server-filesystem`)
-- [ ] Verify live `list_tools()` output and implement read-only policy filter + approval wrapper
-- [ ] Implement `app/filesystem/local_ops.py` (`copy_file`, `send2trash` delete, `os.startfile` open)
-- [ ] Create small synthetic test corpus under `tests/fixtures/sample_corpus/`
-- [ ] Write and pass security + MCP integration tests (`pytest`)
+- [x] Install Python 3.12.10 and create dedicated `.venv` with Milestone 1 dependencies (`mcp 2.3.0`, `PyYAML`, `send2trash`, `pytest`, `pytest-asyncio`) + pinned `@modelcontextprotocol/server-filesystem@2.4.1`
+- [x] Implement `app/core/config.py`, `app/core/path_guard.py`, `app/core/approval.py`, and `app/core/audit_log.py`
+- [x] Implement `app/mcp/client.py` (STDIO connection to `@modelcontextprotocol/server-filesystem@2.4.1`)
+- [x] Verify live `list_tools()` output and implement `--read-only` / `--confine-roots` + client-side policy filter & approval wrapper
+- [x] Implement `app/filesystem/local_ops.py` (`copy_file`, `send2trash` delete, `os.startfile` open)
+- [x] Create small synthetic test corpus under `tests/fixtures/sample_corpus/`
+- [x] Write and pass security + MCP integration tests (`pytest`)
 
 ---
 

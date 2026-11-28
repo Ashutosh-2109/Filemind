@@ -1,0 +1,9 @@
+{
+  "name": "filemind-mcp-deps",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pinned local MCP server dependencies for Filemind",
+  "dependencies": {
+    "@modelcontextprotocol/server-filesystem": "2.4.1"
+  }
+}

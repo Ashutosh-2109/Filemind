@@ -1,11 +1,16 @@
 # Development Timeline — Filemind
 
-## 2026-11-28 — Session 1: Discovery, Environment Audit, Architecture Planning & Repo Setup (Milestone 0)
+## 2026-11-28 — Session 1: Discovery, Architecture Planning & Repo Setup (Milestone 0)
 - **Activities**:
-  - Inspected workspace directory (`c:\Users\Ashutosh Pandey\Documents\Engineering\CODING\Projects\File System Agent`), confirming it was empty and lacked a project-local `.git` directory (Git resolved to parent user profile `.git`).
-  - Audited host system capabilities: Windows 11 Home 64-bit, AMD Ryzen 7 250 (8C/16T), 15.31 GB RAM (~2.07 GB free during inspection), NVIDIA GeForce RTX 5050 Laptop GPU (8151 MiB VRAM), Python 3.10.10 + Python 3.14.3, Node.js v24.14.1 / npm 11.11.0 / npx 11.11.0.
-  - Checked Ollama availability: `ollama` CLI not present on PATH or standard install locations (`~/.ollama/models` directories exist but are empty).
-  - Inspected `@modelcontextprotocol/server-filesystem` (`v2.4.1`) documentation and `modelcontextprotocol/python-sdk` (`mcp`) requirements (`Requires-Python >=3.11`). Identified missing MCP filesystem operations (`copy_file`, `delete_file`, `open_file`) and Python version constraint.
-  - Designed the phased M0–M8 implementation roadmap and authored initial documentation suite (`README.md`, `docs/README.md`, `PROJECT_OVERVIEW.md`, `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, `DECISIONS.md`, `TASKS.md`, `TIMELINE.md`, `PROJECT_STATE.md`).
-  - User approved renaming the project to **Filemind**, using **`BAAI/bge-small-en-v1.5`**, changing the project's Python version, and using `https://github.com/Ashutosh-2109/Filemind.git` for Git/GitHub work.
-- **Outcome**: Docs renamed to **Filemind**, `.gitignore` added, isolated `.git` repository initialized on `main`, and documentation baseline pushed to `https://github.com/Ashutosh-2109/Filemind.git`. Zero application code written yet while awaiting explicit confirmation to begin Milestone 1 implementation.
+  - Audited host system (Windows 11 Home 64-bit, Ryzen 7 250, 15.31 GB RAM, RTX 5050 Laptop GPU 8 GB VRAM, Node v24.14.1).
+  - Designed the hybrid MCP + custom Python indexing engine architecture and M0–M8 roadmap.
+  - Renamed project to **Filemind**, initialized isolated `.git` repo on `main`, and pushed Milestone 0 docs to `https://github.com/Ashutosh-2109/Filemind.git`.
+
+## 2026-11-28 — Session 2: Milestone 1 — Security Layer, STDIO MCP Client & Local Ops
+- **Activities**:
+  - Installed **Python 3.12.10** alongside existing runtimes, created `.venv`, and installed Milestone 1 Python dependencies (`mcp 2.3.0`, `PyYAML`, `send2trash`, `pytest`, `pytest-asyncio`) plus pinned `@modelcontextprotocol/server-filesystem@2.4.1` via `package.json`.
+  - Inspected `@modelcontextprotocol/server-filesystem@2.4.1` source (`dist/index.js` & `dist/server.js`) and `mcp-types 2.3.0` Pydantic schemas: confirmed `--read-only`, `--confine-roots`, `copy_file`, `append_file`, and snake_case `ToolAnnotations` (`read_only_hint`, `destructive_hint`).
+  - Implemented `app/core/config.py`, `app/core/path_guard.py` (approved root checks, Windows junction/symlink escape defense, protected system/repo segments, executable open blocks), `app/core/audit_log.py` (SQLite WAL), and `app/core/approval.py` (fail-closed `ApprovalGate`).
+  - Implemented `app/mcp/client.py` (`FilesystemMCPClient` + `MCPConnectedSession`) and `app/filesystem/local_ops.py` (`open_document`, `copy_file`, `safe_delete` via `send2trash`).
+  - Created synthetic test corpus under `tests/fixtures/sample_corpus/` and passed all 14 unit and live STDIO MCP tests via `pytest`.
+- **Outcome**: Milestone 1 complete and verified. Ready to plan/implement **Milestone 2 (Document Extraction & Persistent Incremental Indexing)** upon user go-ahead.

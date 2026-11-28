@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 0 — Architecture, Environment Audit & Planning Complete (Project renamed to **Filemind**; awaiting final confirmation of remaining open decisions before starting Milestone 1 implementation).
+> **Project Status:** Milestone 1 Complete & Verified (Security Layer, Audit Log, STDIO MCP Client, and Safe Local Operations passing 14/14 tests). Next up: **Milestone 2 (Document Extraction & Persistent Incremental Indexing)**.
 
 **Filemind** is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -71,6 +71,30 @@ File System Agent/                 # Workspace root (Filemind)
 
 ---
 
-## Setup & Usage
+## Setup & Verification (Milestone 1)
 
-> **Note:** Implementation has not started yet. No project dependencies have been installed into a virtual environment, and no application code has been written. Setup commands and runtime instructions will be populated here starting in **Milestone 1** once Milestone 1 approval is granted.
+### Prerequisites
+- **Python 3.12** (installed alongside existing system Pythons via `py -3.12`)
+- **Node.js & npm** (for `@modelcontextprotocol/server-filesystem@2.4.1`)
+
+### Environment Setup
+
+```powershell
+# 1. Create and activate Python 3.12 virtual environment
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 2. Install pinned local MCP filesystem server
+npm install
+```
+
+### Configuration
+Copy [config/settings.example.yaml](config/settings.example.yaml) to `config/local_settings.yaml` (gitignored) and add only explicit folders you wish to expose in `approved_roots`. Keep `security.read_only: true` unless testing approved modifications.
+
+### Running Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v
+```
+
+Tests run strictly against isolated temporary sandboxes (`.pytest_cache/tmp`) and the synthetic corpus in `tests/fixtures/sample_corpus/` without touching personal directories.

@@ -1,0 +1,9 @@
+# Filemind Python Dependencies
+# Installed incrementally by milestone (see docs/IMPLEMENTATION_PLAN.md).
+
+# --- Milestone 1: Core, Security, MCP Client & Safe Local Ops ---
+mcp>=1.2.0
+PyYAML>=6.0.2
+send2trash>=1.8.3
+pytest>=8.3.0
+pytest-asyncio>=0.24.0

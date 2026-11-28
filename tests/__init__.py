@@ -1,0 +1,1 @@
+"""Filemind test suite."""

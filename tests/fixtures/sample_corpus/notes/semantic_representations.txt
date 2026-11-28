@@ -1,0 +1,6 @@
+Dense Semantic Representations in Local Search
+
+Modern neural text encoders map sentences and paragraphs into fixed-length continuous vectors inside a shared latent space.
+Texts with related meaning cluster closely under cosine similarity even when zero literal keywords overlap.
+For example, a note discussing "neural vector representations" and "semantic similarity lookup" matches queries about dense embeddings without containing that exact term in the filename.
+Vector databases and libraries like FAISS accelerate approximate and exact inner-product search over hundreds of thousands of chunks.

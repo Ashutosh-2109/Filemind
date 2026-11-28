@@ -1,0 +1,163 @@
+"""Configuration loader and typed settings dataclasses for Filemind."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from app.core.path_guard import (
+    DEFAULT_BLOCKED_DIR_NAMES,
+    DEFAULT_BLOCKED_OPEN_EXTENSIONS,
+)
+
+
+def default_project_root() -> Path:
+    """Return the repository root directory derived from this module's path."""
+    return Path(__file__).resolve().parents[2]
+
+
+@dataclass(frozen=True)
+class SecurityConfig:
+    """Security policy defaults; read-only is enforced unless explicitly changed."""
+
+    read_only: bool = True
+    allow_drive_roots: bool = False
+    blocked_dir_names: tuple[str, ...] = tuple(sorted(DEFAULT_BLOCKED_DIR_NAMES))
+    blocked_open_extensions: tuple[str, ...] = tuple(sorted(DEFAULT_BLOCKED_OPEN_EXTENSIONS))
+
+
+@dataclass(frozen=True)
+class StorageConfig:
+    """Local disk locations for SQLite database, vector index, and logs."""
+
+    database_path: Path = Path("data/filemind.db")
+    vector_store_dir: Path = Path("data/vector_store")
+    logs_dir: Path = Path("data/logs")
+
+
+@dataclass(frozen=True)
+class IndexingConfig:
+    """Resource-bounded indexing limits and chunking parameters."""
+
+    max_file_size_mb: int = 100
+    skip_cloud_placeholders: bool = True
+    chunk_size_chars: int = 1600
+    chunk_overlap_chars: int = 200
+
+
+@dataclass(frozen=True)
+class RetrievalConfig:
+    """Embedding and reranking model settings."""
+
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dim: int = 384
+    reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    use_reranker: bool = False
+
+
+@dataclass(frozen=True)
+class MCPConfig:
+    """STDIO MCP server startup configuration."""
+
+    command: str = "npx"
+    args: tuple[str, ...] = ("-y", "@modelcontextprotocol/server-filesystem@2.4.1")
+    startup_timeout_seconds: float = 20.0
+    prefer_local_node_install: bool = True
+
+
+@dataclass(frozen=True)
+class FilemindConfig:
+    """Top-level Filemind configuration."""
+
+    project_name: str = "Filemind"
+    project_root: Path = field(default_factory=default_project_root)
+    approved_roots: tuple[str, ...] = ()
+    security: SecurityConfig = field(default_factory=SecurityConfig)
+    storage: StorageConfig = field(default_factory=StorageConfig)
+    indexing: IndexingConfig = field(default_factory=IndexingConfig)
+    retrieval: RetrievalConfig = field(default_factory=RetrievalConfig)
+    mcp: MCPConfig = field(default_factory=MCPConfig)
+
+    def resolve_storage_path(self, relative_or_abs: Path) -> Path:
+        """Resolve storage paths relative to project_root when not already absolute."""
+        if relative_or_abs.is_absolute():
+            return relative_or_abs
+        return (self.project_root / relative_or_abs).resolve()
+
+
+def _resolve_config_file(project_root: Path, config_path: Path | str | None) -> Path | None:
+    if config_path is not None:
+        return Path(config_path)
+    for candidate in (
+        project_root / "config" / "local_settings.yaml",
+        project_root / "config" / "settings.example.yaml",
+    ):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def load_config(
+    config_path: Path | str | None = None,
+    *,
+    project_root: Path | None = None,
+) -> FilemindConfig:
+    """Load FilemindConfig from YAML, falling back cleanly to safe defaults."""
+    root = (project_root or default_project_root()).resolve()
+    resolved_file = _resolve_config_file(root, config_path)
+    raw: dict[str, Any] = {}
+    if resolved_file is not None and resolved_file.exists():
+        loaded = yaml.safe_load(resolved_file.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            raw = loaded
+
+    sec_raw = raw.get("security") or {}
+    storage_raw = raw.get("storage") or {}
+    idx_raw = raw.get("indexing") or {}
+    ret_raw = raw.get("retrieval") or {}
+    mcp_raw = raw.get("mcp") or {}
+
+    return FilemindConfig(
+        project_name=str(raw.get("project_name", "Filemind")),
+        project_root=root,
+        approved_roots=tuple(str(p) for p in (raw.get("approved_roots") or ())),
+        security=SecurityConfig(
+            read_only=bool(sec_raw.get("read_only", True)),
+            allow_drive_roots=bool(sec_raw.get("allow_drive_roots", False)),
+            blocked_dir_names=tuple(
+                sec_raw.get("blocked_dir_names") or sorted(DEFAULT_BLOCKED_DIR_NAMES)
+            ),
+            blocked_open_extensions=tuple(
+                sec_raw.get("blocked_open_extensions") or sorted(DEFAULT_BLOCKED_OPEN_EXTENSIONS)
+            ),
+        ),
+        storage=StorageConfig(
+            database_path=Path(storage_raw.get("database_path", "data/filemind.db")),
+            vector_store_dir=Path(storage_raw.get("vector_store_dir", "data/vector_store")),
+            logs_dir=Path(storage_raw.get("logs_dir", "data/logs")),
+        ),
+        indexing=IndexingConfig(
+            max_file_size_mb=int(idx_raw.get("max_file_size_mb", 100)),
+            skip_cloud_placeholders=bool(idx_raw.get("skip_cloud_placeholders", True)),
+            chunk_size_chars=int(idx_raw.get("chunk_size_chars", 1600)),
+            chunk_overlap_chars=int(idx_raw.get("chunk_overlap_chars", 200)),
+        ),
+        retrieval=RetrievalConfig(
+            embedding_model=str(ret_raw.get("embedding_model", "BAAI/bge-small-en-v1.5")),
+            embedding_dim=int(ret_raw.get("embedding_dim", 384)),
+            reranker_model=str(ret_raw.get("reranker_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")),
+            use_reranker=bool(ret_raw.get("use_reranker", False)),
+        ),
+        mcp=MCPConfig(
+            command=str(mcp_raw.get("command", "npx")),
+            args=tuple(
+                str(a)
+                for a in (mcp_raw.get("args") or ("-y", "@modelcontextprotocol/server-filesystem@2.4.1"))
+            ),
+            startup_timeout_seconds=float(mcp_raw.get("startup_timeout_seconds", 20.0)),
+            prefer_local_node_install=bool(mcp_raw.get("prefer_local_node_install", True)),
+        ),
+    )

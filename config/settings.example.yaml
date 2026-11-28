@@ -1,0 +1,63 @@
+# Filemind Configuration Template
+# Copy to config/local_settings.yaml (gitignored) and add your approved directories.
+
+project_name: "Filemind"
+
+# Only directories explicitly listed here can be accessed by Filemind or the MCP server.
+# NEVER add an entire drive root (e.g., C:\) or sensitive system/user directories.
+approved_roots: []
+
+security:
+  # Read-only by default: blocks write_file, edit_file, create_directory, move_file, copy_file, safe_delete
+  read_only: true
+  allow_drive_roots: false
+  blocked_dir_names:
+    - "$RECYCLE.BIN"
+    - "System Volume Information"
+    - "Windows"
+    - "Program Files"
+    - "Program Files (x86)"
+    - "ProgramData"
+    - "AppData"
+    - ".git"
+    - ".venv"
+    - "venv"
+    - "node_modules"
+    - "__pycache__"
+    - ".ssh"
+    - ".gnupg"
+  blocked_open_extensions:
+    - ".exe"
+    - ".bat"
+    - ".cmd"
+    - ".ps1"
+    - ".vbs"
+    - ".js"
+    - ".jse"
+    - ".wsf"
+    - ".msi"
+    - ".scr"
+    - ".com"
+    - ".pif"
+
+storage:
+  database_path: "data/filemind.db"
+  vector_store_dir: "data/vector_store"
+  logs_dir: "data/logs"
+
+indexing:
+  max_file_size_mb: 100
+  skip_cloud_placeholders: true
+  chunk_size_chars: 1600
+  chunk_overlap_chars: 200
+
+retrieval:
+  embedding_model: "BAAI/bge-small-en-v1.5"
+  embedding_dim: 384
+  reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  use_reranker: false
+
+mcp:
+  command: "npx"
+  args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.1"]
+  startup_timeout_seconds: 20.0

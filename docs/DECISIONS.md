@@ -28,18 +28,20 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 ---
 
 ## ADR-002: MCP Server Choice & Gap Mitigation (`@modelcontextprotocol/server-filesystem`)
-- **Status**: **Proposed** (Pending Milestone 1 live `list_tools()` verification & approval).
-- **Findings from Inspection**:
-  - `@modelcontextprotocol/server-filesystem` (`v2.4.1` on npm; `node v24.14.1` and `npx 11.11.0` available locally) exposes read tools (`read_text_file`, `read_media_file`, `read_multiple_files`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `search_files`, `get_file_info`, `list_allowed_directories`) and mutating tools (`write_file`, `edit_file`, `create_directory`, `move_file`).
-  - It **does NOT expose** `copy_file`, `delete_file`, or `open_file` (OS shell launch).
-- **Proposed Solution**:
-  - Enforce a client-side **MCP Policy Filter** blocking mutating tools by default and requiring explicit `ApprovalGate` confirmation before calling `create_directory` or `move_file`.
-  - Implement missing operations (`copy_file`, soft-delete via `send2trash`, Windows `os.startfile`) in `app/filesystem/local_ops.py` behind the exact same `PathGuard`, `ApprovalGate`, and `AuditLogger`.
+- **Status**: **Approved & Verified** (2026-11-28; live `v2.4.1` inspection and STDIO integration tests passed).
+- **Verified Findings from `v2.4.1` Source & Live `tools/list`**:
+  - Installed locally via `package.json` (`@modelcontextprotocol/server-filesystem@2.4.1`, `node v24.14.1`).
+  - Exposes 10 read-only tools (`read_file`, `read_text_file`, `read_media_file`, `read_multiple_files`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `search_files`, `get_file_info`, `list_allowed_directories`) and 6 mutating tools (`write_file`, `append_file`, `edit_file`, `create_directory`, `move_file`, `copy_file`).
+  - Supports `--read-only` (withholds mutating tools from `tools/list`), `--confine-roots`, and `--read-only-dir`.
+  - **Does NOT expose** `delete_file` or `open_file` (OS shell launch).
+- **Implemented Solution**:
+  - `app/mcp/client.py` enforces `--confine-roots` + `--read-only` when in read-only mode, client-side allowlists (`mcp-types 2.3.0` snake_case annotations), `PathGuard` pre-validation, and `ApprovalGate` confirmation before any mutating MCP call.
+  - Missing operations (`safe_delete` via `send2trash`, `open_document` via `os.startfile`, plus non-overwriting `copy_file` fallback) live in `app/filesystem/local_ops.py` behind the same guards and `AuditLogger`.
 
 ---
 
 ## ADR-003: Metadata & Keyword Search — SQLite (WAL) + FTS5
-- **Status**: **Proposed** (Awaiting approval).
+- **Status**: **Approved** (2026-11-28).
 - **Context**: Hardware audit shows **15.31 GB total RAM** (~2.07 GB free during normal Windows activity).
 - **Decision**: Use Python's built-in **SQLite** in WAL mode for metadata, file tracking, checkpoints, and audit logs, paired with **SQLite FTS5** (`bm25()`) for keyword/phrase retrieval.
 - **Alternatives Considered**:
@@ -50,7 +52,7 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 ---
 
 ## ADR-004: Vector Store — FAISS (`IndexIDMap2` + `IndexFlatIP`)
-- **Status**: **Proposed** (Awaiting approval).
+- **Status**: **Approved** (2026-11-28).
 - **Decision**: Start with `faiss-cpu` using `IndexIDMap2(IndexFlatIP(384))` over L2-normalized embeddings, mapping vector IDs 1:1 to SQLite `chunks.id`.
 - **Alternatives Considered**:
   - *ChromaDB*: Convenient bundled store, but pulls heavy server/telemetry/SQLite wrappers and duplicates metadata storage already managed cleanly in our own SQLite schema.
@@ -70,7 +72,7 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 ---
 
 ## ADR-006: Agent Orchestration — Plain Python State Machine First, Evaluate LangGraph Later
-- **Status**: **Proposed** (Awaiting approval).
+- **Status**: **Approved** (2026-11-28).
 - **Decision**: Build Milestones 1–4 using a clean, typed Python `AgentOrchestrator` + `ConversationState` + `ApprovalGate`, then re-evaluate **LangGraph** in Milestone 5/7.
 - **Reasoning**:
   1. **Learning clarity**: Explicit Python control flow makes tool routing, context injection, prompt-injection boundaries, and conversational result references transparent without framework magic.
@@ -100,7 +102,7 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 ---
 
 ## ADR-009: Document Extraction, Safe Delete & Topic Clustering Libraries
-- **Status**: **Proposed** (Awaiting approval).
+- **Status**: **Approved** (2026-11-28).
 - **Selected Candidates**:
   - PDF: `PyMuPDF` (`fitz`) — fast, accurate page numbers & bounding info; note AGPL-3.0 license (acceptable for personal local tool; `pypdf` is an MIT/BSD alternative if permissive licensing is preferred).
   - Office: `python-docx`, `python-pptx`, `openpyxl` (`read_only=True` streaming).
@@ -111,7 +113,7 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 ---
 
 ## ADR-010: UI Progression — Streamlit (M6) -> PySide6 (M8)
-- **Status**: **Proposed** (Awaiting approval).
+- **Status**: **Approved** (2026-11-28).
 - **Reasoning**: Streamlit accelerates prototyping chat, search previews, duplicates, and approval workflows in pure Python. Once core behavior stabilizes, PySide6 provides a native Windows desktop UX, low idle memory, and native dialogs without browser tabs.
 
 ---

@@ -1,0 +1,1 @@
+"""Filemind application package."""

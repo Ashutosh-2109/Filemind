@@ -1,0 +1,5 @@
+Optimization in Machine Learning
+
+Gradient descent iteratively updates model parameters opposite the direction of the loss gradient.
+Stochastic gradient descent (SGD) and Adam estimate gradients over mini-batches to scale training to large datasets.
+Cosine learning rate schedules smoothly decay step sizes toward convergence.

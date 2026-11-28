@@ -58,30 +58,26 @@ Filemind deliberately splits filesystem responsibilities across two complementar
 
 ## 2. Filesystem Access Layer (MCP Server + Local Wrapper)
 
-### 2.1 MCP Server Evaluation: `@modelcontextprotocol/server-filesystem`
-- **Package**: `@modelcontextprotocol/server-filesystem` (latest npm version observed: `2.4.1`), launched via Node/npx over **STDIO**.
-- **Documented Tool Surface**:
-  - **Read-Only**: `read_text_file` (`read_file`), `read_media_file`, `read_multiple_files`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `search_files`, `get_file_info`, `list_allowed_directories`.
-  - **Mutating**: `write_file`, `edit_file`, `create_directory`, `move_file`.
-- **Important Gaps Discovered Before Integration**:
-  1. **No `delete_file` tool**: Official server does not expose deletion.
-  2. **No `copy_file` tool**: Official server supports `move_file`, not copy.
-  3. **No `open_file` tool**: Does not launch Windows desktop viewers (`os.startfile`).
-  4. **Mutating tools present by default**: Unless restricted via verified server flags and/or client-side filtering, `write_file`/`edit_file`/`move_file`/`create_directory` are registered on the server.
+### 2.1 MCP Server Evaluation: `@modelcontextprotocol/server-filesystem` (`v2.4.1` Verified)
+- **Package**: `@modelcontextprotocol/server-filesystem@2.4.1` (pinned locally via `package.json` for fast, offline-deterministic startup via `node`, with `npx` fallback), communicated with over **STDIO**.
+- **Verified Tool Surface (from `dist/server.js` & live `tools/list`)**:
+  - **Read-Only (`readOnlyHint: true`)**: `read_file` (deprecated alias), `read_text_file`, `read_media_file`, `read_multiple_files`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `search_files` (case-sensitive filename glob), `get_file_info`, `list_allowed_directories`.
+  - **Mutating (`readOnlyHint: false`)**: `write_file`, `append_file`, `edit_file`, `create_directory`, `move_file`, `copy_file`.
+- **Verified Server CLI Flags (`dist/index.js`) & Remaining Gaps**:
+  1. **No `delete_file` tool**: Official server deliberately omits file/directory deletion.
+  2. **No `open_file` tool**: Does not launch Windows desktop viewers (`os.startfile`).
+  3. **Server flags verified**: `--read-only` withholds all mutating tools from `tools/list` on the server side; `--confine-roots` prevents client roots from escaping command-line directories; `--read-only-dir <dir>` supports per-root protection.
 
 ### 2.2 How the MCP Server Connects to the Agent
-1. Filemind loads `approved_roots` from configuration.
-2. Filemind spawns the MCP server as a local child process via `mcp.client.stdio.stdio_client` using STDIO pipes (`StdioServerParameters`).
-3. `ClientSession.initialize()` completes the JSON-RPC 2.0 capability handshake.
-4. `ClientSession.list_tools()` inspects exact tool names, input schemas, and annotations (`readOnlyHint`, `destructiveHint`) at runtime. (Milestone 1 verifies `v2.4.1` exact flags and tools directly.)
-5. Filemind's **MCP Policy Filter** hides/blocks mutating tools in default read-only mode. When an approved write operation (e.g., `create_directory` or `move_file` for topic organization) is requested, the **Approval Gate** must receive explicit user confirmation before `session.call_tool()` runs.
+1. Filemind loads `approved_roots` validated by `PathGuard`.
+2. `FilesystemMCPClient` spawns `@modelcontextprotocol/server-filesystem@2.4.1` as a child process via `mcp.client.stdio.stdio_client` (`StdioServerParameters`), passing `--confine-roots` (plus `--read-only` whenever `ApprovalGate.read_only=True`).
+3. `ClientSession.initialize()` completes the JSON-RPC handshake without advertising client `roots`, keeping command-line `approved_roots` immutable for the session.
+4. `ClientSession.list_tools()` inspects exact tool names, schemas, and `ToolAnnotations` (`read_only_hint`, `destructive_hint` in `mcp-types 2.3.0`).
+5. `MCPConnectedSession.call_tool()` enforces client-side allowlists, validates every path argument via `PathGuard` before STDIO IPC, and gates all mutating calls (`create_directory`, `move_file`, `copy_file`, `write_file`, `append_file`, `edit_file`) behind `ApprovalGate` + `AuditLogger`.
 6. Changing approved directories cleanly restarts the STDIO MCP subprocess with the updated root list.
 
-### 2.3 Complementing Missing Capabilities Safely (`app/filesystem/`)
-Operations absent from `@modelcontextprotocol/server-filesystem` (`copy_file`, soft-delete to Windows Recycle Bin via `send2trash`, and OS file launching via `os.startfile`) live in a small, auditable `app/filesystem/` module that:
-- Validates all source and destination paths through `PathGuard`.
-- Enforces the same `ApprovalGate` for `copy_file` and `safe_delete`.
-- Writes immutable entries to `AuditLogger` in SQLite.
+### 2.3 Complementing Missing Capabilities Safely (`app/filesystem/local_ops.py`)
+Operations absent from `@modelcontextprotocol/server-filesystem` (soft-delete to Windows Recycle Bin via `send2trash`, and OS file launching via `os.startfile`) plus a non-overwriting local `copy_file` live in `app/filesystem/local_ops.py`, enforcing the same `PathGuard`, `ApprovalGate`, and `AuditLogger` boundaries (and blocking executable/script extensions on `open_document`).
 
 ---
 
