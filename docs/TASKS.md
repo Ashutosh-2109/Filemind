@@ -59,12 +59,12 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 ---
 
 ## Milestone 5: Duplicate Detection & Topic Organization
-- [ ] Implement exact duplicate detection (SHA-256 grouping + reclaimable byte summary)
-- [ ] Implement semantic near-duplicate detection (doc-level & chunk-level overlap snippets)
-- [ ] Implement topic clustering (`HDBSCAN` + `KMeans` fallback) and virtual collections
-- [ ] Implement optional LLM topic label generation from cluster snippets
-- [ ] Implement approval-gated physical reorganization via MCP + index reconciliation
-- [ ] Write and pass duplicate & clustering tests
+- [x] Implement exact duplicate detection (SHA-256 grouping + reclaimable byte summary in `app/duplicate_detection/detector.py`)
+- [x] Implement semantic near-duplicate detection (`app/retrieval/doc_vectors.py` + chunk-level overlap snippets)
+- [x] Implement topic clustering (`HDBSCAN` + `KMeans`/`Agglomerative` fallback via `scikit-learn`) and SQLite virtual collections (`topics`, `file_topics`)
+- [x] Implement optional `qwen2.5:7b` topic label generation from cluster TF-IDF keywords/snippets
+- [x] Implement approval-gated physical reorganization via MCP + SQLite/FTS5 index reconciliation
+- [x] Write and pass duplicate & clustering tests (`tests/test_duplicates_and_topics.py`)
 
 ---
 

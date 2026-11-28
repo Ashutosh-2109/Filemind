@@ -14,7 +14,7 @@ python-docx>=1.1.0
 python-pptx>=1.0.0
 openpyxl>=3.1.5
 
-# --- Milestone 3: Embeddings, Vector Store & Hybrid Retrieval ---
+# --- Milestone 3 & 5: Embeddings, Vector Store, Hybrid Retrieval & Clustering ---
 # Note: FAISS (faiss-cpu) is NOT used because Windows Application Control blocked
 # unsigned _swigfaiss.pyd; Filemind uses an exact NumPy vector store instead.
 # Install CUDA-enabled torch separately for RTX 50-series GPU acceleration:
@@ -22,3 +22,4 @@ openpyxl>=3.1.5
 torch>=2.6.0
 sentence-transformers>=3.3.0
 numpy>=1.26.0
+scikit-learn>=1.5.0

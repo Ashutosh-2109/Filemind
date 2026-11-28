@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 4 Complete & Verified (Conversational `AgentOrchestrator`, local `Ollama` + `qwen2.5:7b` `Q4_K_M`, PDF/Text Previews, Honest OS Opening, and Interactive CLI passing 28/28 tests). Next up: **Milestone 5 (Duplicate Detection & Automatic Topic Organization)**.
+> **Project Status:** Milestone 5 Complete & Verified (Exact & Semantic Duplicate Detection, HDBSCAN/KMeans Virtual Topic Organization, and Gated MCP Physical Organization passing 32/32 tests). Next up: **Milestone 6 (Streamlit UI & Live Watchdog Sync)**.
 
 Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 

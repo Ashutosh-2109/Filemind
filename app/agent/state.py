@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from app.core.approval import PendingAction
+
+if TYPE_CHECKING:
+    from app.topic_organization.organizer import OrganizationPlan
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,7 @@ class ConversationState:
     active_file: ResultReference | None = None
     pending_action: PendingAction | None = None
     pending_action_kind: Literal["mcp_move", "mcp_create_dir", "mcp_copy", "local_delete", "local_copy"] | None = None
+    pending_organization_plan: OrganizationPlan | None = None
 
     def add_turn(self, role: Literal["user", "assistant"], content: str) -> None:
         self.messages.append({"role": role, "content": content})

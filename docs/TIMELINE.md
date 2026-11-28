@@ -40,3 +40,13 @@
   - Verified live `BAAI/bge-small-en-v1.5` + `qwen2.5:7b` GPU inference on RTX 5050 (~4.7 GB VRAM total used, ~32.9 tok/s) and fixed deterministic SQLite connection closing (`connect` context manager) so Windows temp DB cleanup never hits WinError 32.
   - Verified all 28 Milestone 1–4 pytest tests pass.
 - **Outcome**: Milestone 4 complete and verified. Ready for **Milestone 5 (Duplicate & Similar Document Detection + Automatic Topic Organization)** upon user approval.
+
+## 2026-11-29 — Session 6: Milestone 5 — Duplicate Detection & Automatic Topic Organization
+- **Activities**:
+  - Extended `IndexStore` (`app/indexing/store.py`) with `topics` & `file_topics` tables, `find_exact_duplicate_groups`, `fetch_indexed_files_with_chunks`, and virtual topic persistence.
+  - Added shared `build_document_embeddings` helper (`app/retrieval/doc_vectors.py`) pooling chunk vectors reconstructed from `NumpyVectorStore`.
+  - Implemented `app/duplicate_detection/detector.py` (`find_exact_duplicates` via SHA-256 + `find_similar_documents` via doc-level & chunk-level cosines + shared keywords).
+  - Implemented `app/topic_organization/organizer.py` (`TopicOrganizer` with `HDBSCAN` + `KMeans`/`Agglomerative` fallback, TF-IDF keywords, optional `qwen2.5:7b` cluster naming, Windows folder sanitization, virtual SQLite collections, and MCP-backed approval-gated physical move plans).
+  - Wired `"duplicates"`, `"similar documents"`, `"organize topics"`, and gated physical organization intents into `AgentOrchestrator` (`app/agent/orchestrator.py`) and `ConversationState`.
+  - Added `tests/test_duplicates_and_topics.py` and verified all 32 tests pass.
+- **Outcome**: Milestone 5 complete and verified. Ready for **Milestone 6 (Streamlit UI & Live Watchdog Sync)** upon user approval.

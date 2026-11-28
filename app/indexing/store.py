@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -69,6 +70,18 @@ class ChunkDetails:
     text: str
     mtime_ns: int
     size_bytes: int
+
+
+@dataclass(frozen=True)
+class TopicRecord:
+    """Stored virtual topic collection from the SQLite `topics` table."""
+
+    id: int
+    name: str
+    method: str
+    keywords: tuple[str, ...]
+    doc_count: int
+    created_at_utc: str
 
 
 class IndexStore:
@@ -171,6 +184,23 @@ class IndexStore:
                 CREATE TABLE IF NOT EXISTS vector_tombstones (
                     chunk_id INTEGER PRIMARY KEY,
                     created_at_utc TEXT NOT NULL
+                );
+
+                -- Virtual topic collections created by M5 without moving files on disk.
+                CREATE TABLE IF NOT EXISTS topics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    keywords_json TEXT NOT NULL DEFAULT '[]',
+                    doc_count INTEGER NOT NULL DEFAULT 0,
+                    created_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS file_topics (
+                    file_id INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+                    topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+                    confidence REAL NOT NULL DEFAULT 1.0,
+                    assigned_at_utc TEXT NOT NULL
                 );
                 """
             )
@@ -783,3 +813,170 @@ class IndexStore:
             )
             for r in rows
         }
+
+    def find_exact_duplicate_groups(self) -> list[list[FileRecord]]:
+        """Group active indexed files that share an identical SHA-256 content hash."""
+        with self.connect() as conn:
+            dup_hashes = conn.execute(
+                """
+                SELECT sha256
+                FROM files
+                WHERE status = 'indexed' AND sha256 IS NOT NULL
+                GROUP BY sha256
+                HAVING COUNT(*) > 1
+                ORDER BY MAX(size_bytes) DESC;
+                """
+            ).fetchall()
+
+            groups: list[list[FileRecord]] = []
+            for hrow in dup_hashes:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM files
+                    WHERE sha256 = ? AND status = 'indexed'
+                    ORDER BY path ASC;
+                    """,
+                    (str(hrow["sha256"]),),
+                ).fetchall()
+                if len(rows) > 1:
+                    groups.append([self._row_to_file(r) for r in rows])
+            return groups
+
+    def fetch_indexed_files_with_chunks(self) -> list[tuple[FileRecord, list[ChunkDetails]]]:
+        """Return every active indexed file alongside its ordered chunks."""
+        with self.connect() as conn:
+            file_rows = conn.execute(
+                "SELECT * FROM files WHERE status = 'indexed' ORDER BY id ASC;"
+            ).fetchall()
+            chunk_rows = conn.execute(
+                """
+                SELECT
+                    c.id AS chunk_id,
+                    f.id AS file_id,
+                    f.path AS path,
+                    f.filename AS filename,
+                    f.ext AS ext,
+                    c.page_or_section AS page_or_section,
+                    c.text AS text,
+                    f.mtime_ns AS mtime_ns,
+                    f.size_bytes AS size_bytes
+                FROM chunks AS c
+                JOIN files AS f ON f.id = c.file_id
+                WHERE f.status = 'indexed'
+                ORDER BY c.file_id ASC, c.chunk_index ASC;
+                """
+            ).fetchall()
+
+        chunks_by_file: dict[int, list[ChunkDetails]] = {}
+        for r in chunk_rows:
+            fid = int(r["file_id"])
+            chunks_by_file.setdefault(fid, []).append(
+                ChunkDetails(
+                    chunk_id=int(r["chunk_id"]),
+                    file_id=fid,
+                    path=str(r["path"]),
+                    filename=str(r["filename"]),
+                    ext=str(r["ext"]),
+                    page_or_section=str(r["page_or_section"]) if r["page_or_section"] else None,
+                    text=str(r["text"]),
+                    mtime_ns=int(r["mtime_ns"]),
+                    size_bytes=int(r["size_bytes"]),
+                )
+            )
+
+        return [
+            (frec := self._row_to_file(frow), chunks_by_file.get(frec.id, []))
+            for frow in file_rows
+        ]
+
+    def replace_virtual_topics(
+        self,
+        topics_data: Sequence[tuple[str, str, Sequence[str], Sequence[tuple[int, float]]]],
+    ) -> list[TopicRecord]:
+        """Atomically replace virtual topic collections and file-to-topic assignments.
+
+        Each item in topics_data is:
+          (topic_name, method, keywords, [(file_id, confidence), ...])
+        """
+        now = _utc_now()
+        created: list[TopicRecord] = []
+
+        with self.connect() as conn:
+            conn.execute("UPDATE files SET topic_id = NULL;")
+            conn.execute("DELETE FROM file_topics;")
+            conn.execute("DELETE FROM topics;")
+
+            for name, method, keywords, members in topics_data:
+                kw_list = [str(k) for k in keywords]
+                cur = conn.execute(
+                    """
+                    INSERT INTO topics (name, method, keywords_json, doc_count, created_at_utc)
+                    VALUES (?, ?, ?, ?, ?);
+                    """,
+                    (name, method, json.dumps(kw_list), len(members), now),
+                )
+                topic_id = int(cur.lastrowid)
+                for file_id, confidence in members:
+                    conn.execute(
+                        """
+                        INSERT INTO file_topics (file_id, topic_id, confidence, assigned_at_utc)
+                        VALUES (?, ?, ?, ?);
+                        """,
+                        (int(file_id), topic_id, float(confidence), now),
+                    )
+                    conn.execute(
+                        "UPDATE files SET topic_id = ? WHERE id = ?;",
+                        (topic_id, int(file_id)),
+                    )
+                created.append(
+                    TopicRecord(
+                        id=topic_id,
+                        name=name,
+                        method=method,
+                        keywords=tuple(kw_list),
+                        doc_count=len(members),
+                        created_at_utc=now,
+                    )
+                )
+        return created
+
+    def list_virtual_topics(self) -> list[TopicRecord]:
+        """Return all currently stored virtual topic collections."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM topics ORDER BY doc_count DESC, name ASC;"
+            ).fetchall()
+        return [
+            TopicRecord(
+                id=int(r["id"]),
+                name=str(r["name"]),
+                method=str(r["method"]),
+                keywords=tuple(str(x) for x in json.loads(str(r["keywords_json"]))),
+                doc_count=int(r["doc_count"]),
+                created_at_utc=str(r["created_at_utc"]),
+            )
+            for r in rows
+        ]
+
+    def get_files_in_topic(self, topic_id: int) -> list[FileRecord]:
+        """Return active indexed files belonging to a virtual topic collection."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT f.*
+                FROM files AS f
+                JOIN file_topics AS ft ON ft.file_id = f.id
+                WHERE ft.topic_id = ? AND f.status = 'indexed'
+                ORDER BY f.filename ASC;
+                """,
+                (topic_id,),
+            ).fetchall()
+            return [self._row_to_file(r) for r in rows]
+
+    def list_unclustered_files(self) -> list[FileRecord]:
+        """Return active indexed files not assigned to any virtual topic."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM files WHERE status = 'indexed' AND topic_id IS NULL ORDER BY filename ASC;"
+            ).fetchall()
+            return [self._row_to_file(r) for r in rows]

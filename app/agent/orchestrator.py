@@ -26,11 +26,16 @@ from app.core.approval import (
     PendingAction,
 )
 from app.core.path_guard import PathGuard, PathSecurityError
+from app.duplicate_detection.detector import (
+    find_exact_duplicates,
+    find_similar_documents,
+)
 from app.filesystem.local_ops import LocalFilesystemOps
 from app.filesystem.preview import DocumentPreview, parse_page_number, read_document_preview
 from app.indexing.store import FileRecord, IndexStore
 from app.mcp.client import FilesystemMCPClient
 from app.retrieval.hybrid import HybridRetriever, HybridSearchResult
+from app.topic_organization.organizer import TopicOrganizer
 
 _ORDINAL_MAP: dict[str, int] = {
     "first": 1,
@@ -222,6 +227,7 @@ class AgentOrchestrator:
         local_ops: LocalFilesystemOps,
         mcp_client: FilesystemMCPClient | None = None,
         llm_client: LLMClient | None = None,
+        topic_organizer: TopicOrganizer | None = None,
         state: ConversationState | None = None,
     ) -> None:
         self.store = store
@@ -231,6 +237,9 @@ class AgentOrchestrator:
         self.local_ops = local_ops
         self.mcp_client = mcp_client
         self.llm_client = llm_client
+        self.topic_organizer = topic_organizer or TopicOrganizer(
+            store, retriever.vector_store, path_guard, llm_client=llm_client
+        )
         self.state = state or ConversationState()
 
     def handle_message_sync(self, user_text: str) -> AgentResponse:
@@ -251,7 +260,17 @@ class AgentOrchestrator:
     async def _dispatch(self, text: str) -> AgentResponse:
         lower = text.casefold()
 
-        # 1. Handle pending mutation confirmation/cancellation first.
+        # 1. Handle pending physical topic-organization or single mutation confirmations first.
+        if self.state.pending_organization_plan is not None:
+            if re.fullmatch(r"(?:yes|y|confirm|approve|proceed|ok)", lower):
+                return await self._execute_pending_organization()
+            if re.fullmatch(r"(?:no|n|cancel|abort|stop|reject)", lower):
+                self.state.pending_organization_plan = None
+                return AgentResponse(
+                    reply="Cancelled pending physical topic organization plan. No files were moved.",
+                    intent="organization_cancelled",
+                )
+
         if self.state.pending_action is not None:
             if re.fullmatch(r"(?:yes|y|confirm|approve|proceed|ok)", lower):
                 return await self._execute_pending_action()
@@ -264,7 +283,15 @@ class AgentOrchestrator:
                     intent="approval_cancelled",
                 )
 
-        # 2. Check explicit confirmation/rejection without a pending action.
+        # 2. Duplicate & similar document analysis (strictly read-only).
+        if re.search(r"\b(duplicates?|similar\s+(?:documents?|files?|notes?))\b", lower):
+            return self._handle_duplicates_and_similar()
+
+        # 3. Topic organization (virtual collections first; physical move plan only on explicit request).
+        if re.search(r"\b(?:organi[sz]e|cluster|topic\s+collections?|group\s+(?:my\s+)?(?:documents?|files?))\b", lower):
+            return self._handle_topic_organization(text)
+
+        # 4. Mutating single-file requests (always require approval).
         if re.search(r"\b(delete|remove|trash|move|rename|copy|create\s+(?:a\s+)?(?:folder|directory))\b", lower):
             return self._propose_mutation(text)
 
@@ -770,3 +797,202 @@ class AgentOrchestrator:
             previews=previews,
             used_llm=used_llm,
         )
+
+    def _handle_duplicates_and_similar(self) -> AgentResponse:
+        exact_report = find_exact_duplicates(self.store)
+        similar_pairs = find_similar_documents(self.store, self.retriever.vector_store)
+
+        lines: list[str] = []
+        refs: list[ResultReference] = []
+        seen_ids: set[int] = set()
+
+        def add_ref(frec: FileRecord, label: str, score: float) -> None:
+            if frec.id in seen_ids:
+                return
+            seen_ids.add(frec.id)
+            refs.append(
+                ResultReference(
+                    rank=len(refs) + 1,
+                    file_id=frec.id,
+                    path=frec.path,
+                    filename=frec.filename,
+                    ext=frec.ext,
+                    page_or_section=None,
+                    snippet=label,
+                    score=score,
+                    size_bytes=frec.size_bytes,
+                    mtime_ns=frec.mtime_ns,
+                )
+            )
+
+        if exact_report.groups:
+            lines.append(
+                f"### Exact Duplicates ({len(exact_report.groups)} group(s), "
+                f"{exact_report.total_reclaimable_bytes:,} reclaimable bytes; nothing deleted):"
+            )
+            for idx, grp in enumerate(exact_report.groups, start=1):
+                lines.append(
+                    f"- Group {idx} (SHA-256 `{grp.sha256[:12]}...`, {grp.file_size_bytes:,} bytes each):"
+                )
+                for f in grp.files:
+                    add_ref(f, f"Exact duplicate group {idx}", 1.0)
+                    lines.append(f"    • {f.filename} — {f.path}")
+        else:
+            lines.append("### Exact Duplicates\nNo byte-identical duplicate files found.")
+
+        if similar_pairs:
+            lines.append(f"\n### Semantically Similar Documents ({len(similar_pairs)} pair(s)):")
+            for pair in similar_pairs:
+                add_ref(pair.file_a, f"Similar to {pair.file_b.filename} ({pair.doc_similarity:.2f})", pair.doc_similarity)
+                add_ref(pair.file_b, f"Similar to {pair.file_a.filename} ({pair.doc_similarity:.2f})", pair.doc_similarity)
+                topics_txt = ", ".join(pair.common_topics) if pair.common_topics else "semantic overlap"
+                lines.append(
+                    f"- **{pair.file_a.filename}** ↔ **{pair.file_b.filename}** "
+                    f"(similarity: {pair.doc_similarity:.2f} | common terms: {topics_txt})"
+                )
+                for ov in pair.overlapping_sections[:2]:
+                    sec_a = ov.section_a or "excerpt"
+                    sec_b = ov.section_b or "excerpt"
+                    lines.append(
+                        f"    • Overlap ({ov.similarity:.2f}) [{sec_a} vs {sec_b}]: {ov.snippet_a}"
+                    )
+        else:
+            lines.append("\n### Semantically Similar Documents\nNo high-similarity pairs found above threshold.")
+
+        if refs:
+            self.state.last_results = refs
+
+        return AgentResponse(
+            reply="\n".join(lines),
+            intent="duplicates_and_similar",
+            results=refs,
+        )
+
+    def _handle_topic_organization(self, text: str) -> AgentResponse:
+        lower = text.casefold()
+        # Only propose physical moves when user explicitly asks to move/put into a directory.
+        dir_match = re.search(
+            r"\b(?:into|under|to\s+folder|to\s+directory)\s+([^\n]+)$", text, flags=re.IGNORECASE
+        )
+        if dir_match and re.search(r"\b(physically|move|folder|directory|disk)\b", lower):
+            if self.approval_gate.read_only:
+                return AgentResponse(
+                    reply=(
+                        "Blocked: Filemind is in read-only mode (`security.read_only: true`). "
+                        "Use virtual topic organization without moving files, or disable read-only mode."
+                    ),
+                    intent="mutation_blocked_read_only",
+                )
+            if not self.store.list_virtual_topics():
+                self.topic_organizer.organize_virtually(method="auto")
+
+            raw_dir = dir_match.group(1).strip(" \"'.?!")
+            target_dir = Path(raw_dir)
+            if not target_dir.is_absolute() and self.path_guard.approved_roots:
+                target_dir = self.path_guard.approved_roots[0] / raw_dir
+            try:
+                plan = self.topic_organizer.plan_physical_organization(target_dir)
+            except PathSecurityError as exc:
+                return AgentResponse(reply=f"Blocked physical organization plan: {exc}", intent="mutation_blocked")
+
+            if not plan.planned_moves:
+                return AgentResponse(
+                    reply="No files require moving for the current virtual topics.",
+                    intent="organization_empty",
+                )
+
+            self.state.pending_organization_plan = plan
+            preview_lines = [
+                f"Approval required: Physical topic organization into `{plan.target_base_dir}`",
+                f"Directories to create: {len(plan.directories_to_create)}",
+                f"Files to move: {len(plan.planned_moves)}",
+            ]
+            for mv in plan.planned_moves[:15]:
+                preview_lines.append(f"  • [{mv.topic_name}] {mv.filename} -> {mv.destination_path}")
+            if len(plan.planned_moves) > 15:
+                preview_lines.append(f"  ... and {len(plan.planned_moves) - 15} more.")
+            preview_lines.append("Reply 'confirm' to execute these moves via MCP, or 'cancel' to keep files unchanged.")
+            return AgentResponse(
+                reply="\n".join(preview_lines),
+                intent="organization_approval_required",
+            )
+
+        # Default: safe virtual topic organization without touching disk!
+        report = self.topic_organizer.organize_virtually(method="auto", use_llm_naming=True)
+        if not report.collections and not report.unclustered_files:
+            return AgentResponse(
+                reply="No indexed vector embeddings found yet to organize into topics.",
+                intent="topic_organization_empty",
+            )
+
+        lines = [
+            f"Created **{len(report.collections)} virtual topic collection(s)** using `{report.method_used}` "
+            "(no files were moved on disk):"
+        ]
+        refs: list[ResultReference] = []
+        for col in report.collections:
+            kw_str = ", ".join(col.topic.keywords) if col.topic.keywords else "semantic cluster"
+            lines.append(f"\n### {col.topic.name} ({col.topic.doc_count} file(s) | keywords: {kw_str})")
+            for f in col.files:
+                refs.append(
+                    ResultReference(
+                        rank=len(refs) + 1,
+                        file_id=f.id,
+                        path=f.path,
+                        filename=f.filename,
+                        ext=f.ext,
+                        page_or_section=None,
+                        snippet=f"Virtual topic: {col.topic.name}",
+                        score=1.0,
+                        size_bytes=f.size_bytes,
+                        mtime_ns=f.mtime_ns,
+                    )
+                )
+                lines.append(f"  [{len(refs)}] {f.filename} — {f.path}")
+
+        if report.unclustered_files:
+            lines.append(f"\n### Unclustered / Unique Documents ({len(report.unclustered_files)} file(s))")
+            for f in report.unclustered_files:
+                lines.append(f"  • {f.filename} — {f.path}")
+
+        self.state.last_results = refs
+        return AgentResponse(
+            reply="\n".join(lines),
+            intent="topic_organization_virtual",
+            results=refs,
+            used_llm=report.used_llm_naming,
+        )
+
+    async def _execute_pending_organization(self) -> AgentResponse:
+        plan = self.state.pending_organization_plan
+        self.state.pending_organization_plan = None
+        if plan is None:
+            return AgentResponse(reply="No pending organization plan.", intent="empty")
+        if self.approval_gate.read_only:
+            return AgentResponse(
+                reply="Blocked: Filemind is running in read-only mode (`security.read_only: true`).",
+                intent="mutation_blocked_read_only",
+            )
+        if self.mcp_client is None:
+            return AgentResponse(
+                reply="MCP client is not configured to execute physical moves.",
+                intent="mcp_unavailable",
+            )
+
+        previous_approver = self.approval_gate._approver
+        self.approval_gate.set_approver(
+            lambda _pending: ApprovalDecision(
+                approved=True, actor="user", note="Confirmed topic organization plan"
+            )
+        )
+        try:
+            res = await self.topic_organizer.execute_organization_plan(plan, self.mcp_client)
+            msg = (
+                f"Executed approved topic organization: created {res.directories_created} directory(ies), "
+                f"moved {res.files_moved} file(s)."
+            )
+            if res.failures:
+                msg += "\nFailures:\n" + "\n".join(f"- {f}" for f in res.failures)
+            return AgentResponse(reply=msg, intent="organization_executed")
+        finally:
+            self.approval_gate.set_approver(previous_approver)
