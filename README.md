@@ -1,14 +1,14 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 2 Complete & Verified (Security Layer, STDIO MCP Client, Document Extractors, Checkpointed Incremental Indexer, and SQLite FTS5 BM25 Search passing 21/21 tests). Next up: **Milestone 3 (`BAAI/bge-small-en-v1.5` Embeddings, FAISS & Hybrid Retrieval)**.
+> **Project Status:** Milestone 3 Complete & Verified (Security Layer, STDIO MCP Client, Extractors, Incremental Indexer, SQLite FTS5, `BAAI/bge-small-en-v1.5` CUDA Embeddings, `NumpyVectorStore` [not using FAISS], and Hybrid RRF Retrieval). Next up: **Milestone 4 (Conversational Agent Orchestrator, Ollama LLM & Safe Opening)**.
 
-**Filemind** is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
+Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
 ---
 
 ## Core Capabilities (Planned)
 
-1. **Hybrid Semantic & Keyword Search**: Combines exact/phrase matching (SQLite FTS5 + BM25) with semantic embedding search (`BAAI/bge-small-en-v1.5` + FAISS) and optional cross-encoder reranking.
+1. **Hybrid Semantic & Keyword Search**: Combines exact/phrase matching (SQLite FTS5 + BM25) with semantic embedding search (`BAAI/bge-small-en-v1.5` + `NumpyVectorStore`, without FAISS) and optional cross-encoder reranking.
 2. **Conversational Follow-Up Search**: Remembers recent search results so follow-up commands like *"Open the second one"* or *"Find the section about embeddings"* resolve accurately.
 3. **Duplicate & Similar Document Detection**: Detects exact file duplicates via SHA-256 content hashes and semantically similar documents via document/chunk embedding similarity (never auto-deletes).
 4. **Automatic Topic Organization**: Groups documents into virtual topic collections via embedding clustering (e.g., HDBSCAN / KMeans) with optional local LLM cluster naming; physical moves always require explicit user approval.
@@ -22,7 +22,7 @@
 Filemind uses a **Hybrid MCP + Custom Python Engine** architecture:
 
 - **Filesystem Access Layer (MCP over STDIO)**: Uses `@modelcontextprotocol/server-filesystem` over STDIO for sandboxed, agent-driven directory inspection and approved organization, paired with a local policy-enforced operations wrapper for gaps (`copy`, Recycle Bin `delete`, OS `open`).
-- **Custom Python Indexing & Retrieval Engine**: Directly scans approved folders in Python (avoiding IPC overhead on 400 GB), extracts text from PDF/DOCX/PPTX/XLSX/text files, chunks with provenance, and maintains persistent SQLite + FTS5 + FAISS indexes.
+- **Custom Python Indexing & Retrieval Engine**: Directly scans approved folders in Python (avoiding IPC overhead on 400 GB), extracts text from PDF/DOCX/PPTX/XLSX/text files, chunks with provenance, and maintains persistent SQLite + FTS5 + atomic `.npy` vector indexes (`NumpyVectorStore`; FAISS is not used).
 - **Agent Orchestration Layer**: Interprets natural-language requests, maintains conversational result context, routes to search/MCP/analysis tools, and blocks sensitive mutations behind explicit user approval.
 - **User Interface**: Starts with a lightweight **Streamlit** interface (Milestone 6) before transitioning to a native Windows **PySide6** desktop app (Milestone 8).
 
@@ -40,12 +40,12 @@ File System Agent/                 # Workspace root (Filemind)
 │   ├── filesystem/                # Safe local copy, Recycle Bin delete, OS open
 │   ├── document_processing/       # Format extractors (PDF, DOCX, PPTX, XLSX, text) & chunker
 │   ├── indexing/                  # Incremental scanner, SHA-256, checkpoints, watchdog
-│   ├── retrieval/                 # SQLite FTS5, FAISS IDMap2, RRF fusion, reranker
+│   ├── retrieval/                 # SQLite FTS5, NumpyVectorStore (no FAISS), RRF fusion, reranker
 │   ├── duplicate_detection/       # Exact hash groups & semantic similarity matching
 │   ├── topic_organization/        # Clustering (HDBSCAN/KMeans) & virtual collections
 │   ├── agent/                     # Orchestrator, conversation memory, approval gate, Ollama client
 │   └── ui/                        # Streamlit MVP (M6) -> PySide6 desktop UI (M8)
-├── data/                          # Gitignored runtime state (SQLite DB, FAISS index, logs)
+├── data/                          # Gitignored runtime state (SQLite DB, .npy vectors, logs)
 ├── config/                        # Default exclusion rules, size caps, user root configs
 ├── tests/                         # Unit, security, and integration tests
 ├── docs/                          # Project living documentation
@@ -71,7 +71,7 @@ File System Agent/                 # Workspace root (Filemind)
 
 ---
 
-## Setup & Verification (Milestone 2)
+## Setup & Verification (Milestone 3)
 
 ### Prerequisites
 - **Python 3.12** (installed alongside existing system Pythons via `py -3.12`)
@@ -80,8 +80,9 @@ File System Agent/                 # Workspace root (Filemind)
 ### Environment Setup
 
 ```powershell
-# 1. Create and activate Python 3.12 virtual environment
+# 1. Create Python 3.12 virtual environment and install CUDA PyTorch (RTX 50-series)
 py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
 # 2. Install pinned local MCP filesystem server

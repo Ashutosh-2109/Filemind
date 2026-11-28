@@ -55,6 +55,21 @@ class IndexStats:
     pending_vector_deletes: int
 
 
+@dataclass(frozen=True)
+class ChunkDetails:
+    """Joined chunk and parent file metadata for vector/hybrid retrieval results."""
+
+    chunk_id: int
+    file_id: int
+    path: str
+    filename: str
+    ext: str
+    page_or_section: str | None
+    text: str
+    mtime_ns: int
+    size_bytes: int
+
+
 class IndexStore:
     """ACID SQLite store managing indexed files, chunks, FTS5, and run checkpoints."""
 
@@ -146,7 +161,7 @@ class IndexStore:
                     tokenize='porter unicode61'
                 );
 
-                -- Tracks chunk IDs deleted/replaced so M3 FAISS stays synchronized.
+                -- Tracks chunk IDs deleted/replaced so M3 VectorStore stays synchronized.
                 CREATE TABLE IF NOT EXISTS vector_tombstones (
                     chunk_id INTEGER PRIMARY KEY,
                     created_at_utc TEXT NOT NULL
@@ -560,3 +575,124 @@ class IndexStore:
             pending_embeddings=int(chunk_row["pending"] or 0),
             pending_vector_deletes=int(tomb_row["cnt"] or 0),
         )
+
+    def fetch_pending_vector_tombstones(self, limit: int = 1000) -> list[int]:
+        """Return chunk IDs removed from SQLite that must also be deleted from VectorStore."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT chunk_id FROM vector_tombstones ORDER BY chunk_id ASC LIMIT ?;",
+                (limit,),
+            ).fetchall()
+            return [int(r["chunk_id"]) for r in rows]
+
+    def clear_vector_tombstones(self, chunk_ids: Sequence[int]) -> None:
+        """Delete processed vector tombstones after VectorStore has persisted removals."""
+        if not chunk_ids:
+            return
+        placeholders = ", ".join("?" for _ in chunk_ids)
+        with self.connect() as conn:
+            conn.execute(
+                f"DELETE FROM vector_tombstones WHERE chunk_id IN ({placeholders});",
+                [int(cid) for cid in chunk_ids],
+            )
+
+    def fetch_unembedded_chunks(self, limit: int = 256) -> list[tuple[int, str]]:
+        """Return (chunk_id, text) pairs awaiting vector embedding for indexed files."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT c.id, c.text
+                FROM chunks AS c
+                JOIN files AS f ON f.id = c.file_id
+                WHERE c.embedded = 0 AND f.status = 'indexed'
+                ORDER BY c.id ASC
+                LIMIT ?;
+                """,
+                (limit,),
+            ).fetchall()
+            return [(int(r["id"]), str(r["text"])) for r in rows]
+
+    def mark_chunks_embedded(self, chunk_ids: Sequence[int]) -> None:
+        """Mark chunks as persisted inside the vector store."""
+        if not chunk_ids:
+            return
+        placeholders = ", ".join("?" for _ in chunk_ids)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE chunks SET embedded = 1 WHERE id IN ({placeholders});",
+                [int(cid) for cid in chunk_ids],
+            )
+
+    def reset_all_embedded_flags(self) -> None:
+        """Mark all chunks unembedded and clear tombstones (used on full vector rebuild)."""
+        with self.connect() as conn:
+            conn.execute("UPDATE chunks SET embedded = 0;")
+            conn.execute("DELETE FROM vector_tombstones;")
+
+    def fetch_chunk_details(
+        self,
+        chunk_ids: Sequence[int],
+        *,
+        extensions: Sequence[str] | None = None,
+        modified_after_ns: int | None = None,
+        file_id: int | None = None,
+    ) -> dict[int, ChunkDetails]:
+        """Look up joined chunk + file metadata for active indexed chunks."""
+        if not chunk_ids:
+            return {}
+        id_placeholders = ", ".join("?" for _ in chunk_ids)
+        where_clauses = [f"c.id IN ({id_placeholders})", "f.status = 'indexed'"]
+        params: list[object] = [int(cid) for cid in chunk_ids]
+
+        if extensions:
+            norm_exts = [
+                ext.casefold() if ext.startswith(".") else f".{ext.casefold()}"
+                for ext in extensions
+            ]
+            ext_placeholders = ", ".join("?" for _ in norm_exts)
+            where_clauses.append(f"f.ext IN ({ext_placeholders})")
+            params.extend(norm_exts)
+
+        if modified_after_ns is not None:
+            where_clauses.append("f.mtime_ns >= ?")
+            params.append(modified_after_ns)
+
+        if file_id is not None:
+            where_clauses.append("f.id = ?")
+            params.append(file_id)
+
+        where_sql = " AND ".join(where_clauses)
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT
+                    c.id AS chunk_id,
+                    f.id AS file_id,
+                    f.path AS path,
+                    f.filename AS filename,
+                    f.ext AS ext,
+                    c.page_or_section AS page_or_section,
+                    c.text AS text,
+                    f.mtime_ns AS mtime_ns,
+                    f.size_bytes AS size_bytes
+                FROM chunks AS c
+                JOIN files AS f ON f.id = c.file_id
+                WHERE {where_sql};
+                """,
+                params,
+            ).fetchall()
+
+        return {
+            int(r["chunk_id"]): ChunkDetails(
+                chunk_id=int(r["chunk_id"]),
+                file_id=int(r["file_id"]),
+                path=str(r["path"]),
+                filename=str(r["filename"]),
+                ext=str(r["ext"]),
+                page_or_section=str(r["page_or_section"]) if r["page_or_section"] else None,
+                text=str(r["text"]),
+                mtime_ns=int(r["mtime_ns"]),
+                size_bytes=int(r["size_bytes"]),
+            )
+            for r in rows
+        }

@@ -37,12 +37,13 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 
 ---
 
-## Milestone 3: Embeddings, FAISS & Hybrid Retrieval
-- [ ] Implement batched `SentenceTransformer` embedder (`BAAI/bge-small-en-v1.5` on RTX 5050 CUDA + CPU fallback)
-- [ ] Implement persistent FAISS `IndexIDMap2` store with atomic saves and vector removal
-- [ ] Implement Hybrid Retriever (FTS5 BM25 + FAISS cosine + Reciprocal Rank Fusion)
-- [ ] Implement optional cross-encoder reranking and metadata filtering
-- [ ] Evaluate search quality across keyword-only, semantic-only, and hybrid test queries
+## Milestone 3: Embeddings, NumPy Vector Store & Hybrid Retrieval (No FAISS)
+- [x] Install CUDA PyTorch (`torch 2.11.0+cu128`), `sentence-transformers`, and verify RTX 5050 GPU support (uninstalled `faiss-cpu` after Windows Application Control blocked unsigned `_swigfaiss.pyd`)
+- [x] Implement batched `SentenceTransformerEmbedder` (`BAAI/bge-small-en-v1.5` on RTX 5050 CUDA + CPU fallback) and `CrossEncoderReranker`
+- [x] Implement persistent `NumpyVectorStore` (`app/retrieval/vector_store.py`) with atomic saves, `remove_ids`, and `reconstruct` (FAISS is not used)
+- [x] Implement crash-safe `VectorIndexSynchronizer` consuming `chunks.embedded = 0` and `vector_tombstones`
+- [x] Implement `HybridRetriever` (FTS5 BM25 + `NumpyVectorStore` cosine + Reciprocal Rank Fusion + optional reranker + metadata filters)
+- [x] Evaluate search quality across keyword-only, semantic-only, hybrid, and real BGE-CUDA test queries (`pytest`)
 
 ---
 
@@ -76,7 +77,7 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 
 ## Milestone 7: Scale Readiness (~400 GB) & Evaluation
 - [ ] Build read-only Folder Inventory Profiler (extension/size/cloud-placeholder audit)
-- [ ] Profile RAM/VRAM usage and tune chunk batching / FAISS index type if needed
+- [ ] Profile RAM/VRAM usage and tune chunk batching / `float16` vector storage if needed
 - [ ] Re-evaluate LangGraph vs. current Python orchestrator
 - [ ] Incrementally onboard user-approved folders after dry-run review
 

@@ -34,12 +34,12 @@ Filemind will be built iteratively across **9 structured milestones (M0–M8)**.
 
 ---
 
-## Milestone 3: Embeddings, FAISS Vector Index & Hybrid Search + Reranking
-- **Concepts Taught**: Dense text embeddings (`BAAI/bge-small-en-v1.5`), cosine similarity via normalized inner product, `faiss.IndexIDMap2`, Reciprocal Rank Fusion (RRF), cross-encoder reranking latency vs. quality trade-offs.
+## Milestone 3: Embeddings, Exact NumPy Vector Store & Hybrid Search + Reranking
+- **Concepts Taught**: Dense text embeddings (`BAAI/bge-small-en-v1.5` + query instructions), exact cosine similarity via normalized dot products, atomic `.npy` persistence (`NumpyVectorStore` instead of FAISS), Reciprocal Rank Fusion (RRF), cross-encoder reranking latency vs. quality trade-offs.
 - **Tasks**:
   - Build batched embedding generator (`SentenceTransformer` loading `BAAI/bge-small-en-v1.5` on RTX 5050 CUDA GPU with CPU fallback and VRAM-safe batch sizing).
-  - Build persistent FAISS manager (`IndexIDMap2` + `IndexFlatIP`, atomic disk saves, `remove_ids` reconciliation on edits/deletes).
-  - Implement Hybrid Retriever: FTS5 BM25 + FAISS vector search + RRF fusion + optional cross-encoder reranking + metadata filters (`ext`, `modified_after`).
+  - Build persistent `NumpyVectorStore` (atomic `.npy` saves, chunk-ID lookup, `remove_ids` reconciliation on edits/deletes, `reconstruct` support; FAISS is not used due to Windows Application Control blocking unsigned `_swigfaiss.pyd`).
+  - Implement Hybrid Retriever: FTS5 BM25 + `NumpyVectorStore` cosine search + RRF fusion + optional cross-encoder reranking + metadata filters (`ext`, `modified_after_ns`, `file_id`).
 - **Verification**: Retrieval benchmark on test corpus verifying queries with *no matching filename or exact query words* rank the right semantic documents in top 3, returning snippets, scores, and page numbers.
 
 ---
@@ -75,10 +75,10 @@ Filemind will be built iteratively across **9 structured milestones (M0–M8)**.
 ---
 
 ## Milestone 7: Scale Readiness, Profiling & Controlled Rollout (~400 GB)
-- **Concepts Taught**: Storage profiling before indexing, memory/VRAM budgeting under load, SQLite/FAISS scaling limits (`IndexFlatIP` vs `IndexIVFFlat`), agent orchestration evaluation (plain Python vs. LangGraph).
+- **Concepts Taught**: Storage profiling before indexing, memory/VRAM budgeting under load, SQLite/NumPy scaling limits (`float32` vs `float16` block search), agent orchestration evaluation (plain Python vs. LangGraph).
 - **Tasks**:
   - Build a fast read-only **Folder Inventory Profiler** (reports file counts, extension breakdown, total GB, huge files, cloud placeholders) before indexing any large user directory.
-  - Tune exclusion lists, batch sizes, FAISS index type if chunk volume demands it, and memory caps.
+  - Tune exclusion lists, batch sizes, `float16` vector storage if chunk volume demands it, and memory caps.
   - Evaluate whether migrating `AgentOrchestrator` to LangGraph adds value for complex multi-step workflows.
   - Incrementally onboard larger user folders one directory at a time with monitoring.
 - **Verification**: Profile a multi-gigabyte real folder cleanly within RAM (<3–4 GB Filemind RSS) and VRAM budgets, confirming crash/resume recovery and fast (<1s) search latency.
@@ -96,6 +96,6 @@ Filemind will be built iteratively across **9 structured milestones (M0–M8)**.
 | Phase | Milestones | Focus | Estimated Effort |
 |---|---|---|---|
 | **Foundation** | M1–M2 | Security, MCP STDIO, extractors, SQLite+FTS5 incremental indexer | 2–3 focused sessions |
-| **Core AI Search** | M3–M4 | FAISS, hybrid RRF, reranker, Ollama agent & conversational memory | 2–3 focused sessions |
+| **Core AI Search** | M3–M4 | `NumpyVectorStore`, hybrid RRF, reranker, Ollama agent & conversational memory | 2–3 focused sessions |
 | **Intelligence & UI** | M5–M6 | Duplicates, HDBSCAN topics, watchdog, Streamlit MVP | 2–3 focused sessions |
 | **Scale & Native App** | M7–M8 | 400 GB inventory/tuning + optional LangGraph + PySide6 desktop UI | 3–5 focused sessions |

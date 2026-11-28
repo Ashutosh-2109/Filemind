@@ -26,7 +26,7 @@ Meanwhile, uploading private personal files to third-party cloud search or exter
 
 ### Feature 1: Intelligent Hybrid File Search
 - **Keyword Search (Exact & Phrase)**: SQLite FTS5 (`bm25()`) for literal symbols, acronyms (e.g., `DBMS`, `SHA-256`), and exact terms.
-- **Semantic Search**: Dense vector similarity via Sentence Transformers (`BAAI/bge-small-en-v1.5`) + FAISS to match concepts even when query words are absent.
+- **Semantic Search**: Dense vector similarity via Sentence Transformers (`BAAI/bge-small-en-v1.5`) + `NumpyVectorStore` (exact cosine similarity; FAISS is not used) to match concepts even when query words are absent.
 - **Hybrid Fusion & Optional Reranking**: Reciprocal Rank Fusion (RRF) combining lexical and semantic ranks, with optional cross-encoder reranking over top candidates.
 - **Structured Results**: Filename, full path, file type, matched snippet, page/slide/sheet provenance (when available), and relevance score.
 

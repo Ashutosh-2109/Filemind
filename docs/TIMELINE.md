@@ -23,3 +23,11 @@
   - Implemented `app/retrieval/keyword.py` (`FTSKeywordSearcher`, BM25 filename+text weighting, safe query sanitization, extension & recency filtering).
   - Wrote and passed unit & integration tests across extractors, chunker, incremental indexer lifecycle, and FTS5 keyword retrieval (`21/21` pytest cases passing).
 - **Outcome**: Milestone 2 complete and verified. Ready for **Milestone 3 (BGE Embeddings, FAISS Vector Index & Hybrid Search + Reranking)** upon user approval.
+
+## 2026-11-28 — Session 4: Milestone 3 — BGE CUDA Embeddings, NumPy Vector Store (No FAISS) & Hybrid Retrieval
+- **Activities**:
+  - Installed CUDA PyTorch (`torch 2.11.0+cu128`), `sentence-transformers 6.3.0`, and initially `faiss-cpu 1.16.0` inside `.venv`; verified `torch.cuda.is_available() == True` on `NVIDIA GeForce RTX 5050 Laptop GPU`.
+  - Discovered Windows Application Control blocked unsigned `faiss/_swigfaiss.pyd`. After explicit user approval (`Option A`), uninstalled `faiss-cpu`, documented that Filemind does **not** use FAISS (`ADR-004`), and standardized on an exact NumPy vector store (`NumpyVectorStore`).
+  - Implemented `app/retrieval/embeddings.py` (`SentenceTransformerEmbedder` with `BAAI/bge-small-en-v1.5` query instruction prefix + `CrossEncoderReranker`), `app/retrieval/vector_store.py` (`NumpyVectorStore` with atomic `.npy` saves, chunked `argpartition` top-K, `remove_ids`, and `reconstruct`), `app/indexing/vector_sync.py` (`VectorIndexSynchronizer`), and `app/retrieval/hybrid.py` (`HybridRetriever` with RRF fusion, metadata filters, and file grouping).
+  - Verified full test suite including real `BAAI/bge-small-en-v1.5` inference on RTX 5050 CUDA against `tests/fixtures/sample_corpus/`.
+- **Outcome**: Milestone 3 complete and verified. Ready for **Milestone 4 (Conversational Agent Orchestrator, Ollama LLM & Safe Document Opening)** upon user approval.

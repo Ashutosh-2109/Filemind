@@ -13,3 +13,12 @@ pymupdf>=1.24.0
 python-docx>=1.1.0
 python-pptx>=1.0.0
 openpyxl>=3.1.5
+
+# --- Milestone 3: Embeddings, Vector Store & Hybrid Retrieval ---
+# Note: FAISS (faiss-cpu) is NOT used because Windows Application Control blocked
+# unsigned _swigfaiss.pyd; Filemind uses an exact NumPy vector store instead.
+# Install CUDA-enabled torch separately for RTX 50-series GPU acceleration:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch>=2.6.0
+sentence-transformers>=3.3.0
+numpy>=1.26.0

@@ -25,7 +25,7 @@ Filemind deliberately splits filesystem responsibilities across two complementar
                ▼                                         ▼
 ┌─────────────────────────────────┐       ┌──────────────────────────────────┐
 │   MCP Client & Policy Filter    │       │  Custom Python Indexing & RAG    │
-│ • STDIO transport (mcp SDK)     │       │ • Retrieval (FTS5 + FAISS + RRF) │
+│ • STDIO transport (mcp SDK)     │       │ • Retrieval (FTS5 + NumPy + RRF) │
 │ • Tool allowlist & safety gate  │       │ • Incremental Scanner & Watchdog │
 └──────────────┬──────────────────┘       │ • Extractors (PDF/DOCX/PPTX/XLSX)│
                │ JSON-RPC / STDIO         │ • Duplicate & Topic Engines      │
@@ -36,7 +36,7 @@ Filemind deliberately splits filesystem responsibilities across two complementar
 └──────────────┬──────────────────┘       ┌──────────────────────────────────┐
                │                          │      Local Persistent Store      │
                ▼                          │ • SQLite (WAL) + FTS5 + AuditLog │
-┌─────────────────────────────────┐       │ • FAISS IndexIDMap2 on disk      │
+┌─────────────────────────────────┐       │ • Atomic .npy Vector Store       │
 │   Local FS Operations Wrapper   │       └──────────────┬───────────────────┘
 │ (copy, Recycle Bin, OS open)    │                      │
 └──────────────┬──────────────────┘                      │
@@ -102,13 +102,13 @@ The indexing engine processes files directly via local Python I/O so bulk extrac
 [Section-Aware Chunker] (chunk_text, page/slide/sheet, offsets)
        │
        ├──► [SQLite FTS5 Insert] (Keyword / BM25 Index)
-       └──► [Batched BGE Embeddings (BAAI/bge-small-en-v1.5, RTX 5050 / CPU)] ──► [FAISS IndexIDMap2]
+       └──► [Batched BGE Embeddings (BAAI/bge-small-en-v1.5, RTX 5050 / CPU)] ──► [NumpyVectorStore (.npy)]
 ```
 
 ### Key Design Properties
 - **Fast Pre-Filter**: Checks `(normalized_path, size_bytes, mtime_ns)` against SQLite before reading or hashing file contents.
 - **Move Awareness**: If a file moves or is renamed within approved roots, matching SHA-256 avoids expensive re-extraction and re-embedding.
-- **Checkpointing & Crash Recovery**: Commits SQLite batches every $N$ files (e.g., 25–50 files) and writes FAISS snapshots atomically (`write temp -> replace`). Interrupted runs resume from the last committed state.
+- **Checkpointing & Crash Recovery**: Commits SQLite batches every $N$ files (e.g., 25–50 files) and writes `NumpyVectorStore` snapshots atomically (`write .tmp -> fsync -> replace`). Interrupted runs resume from the last committed state.
 - **Windows Cloud Placeholder Protection**: Checks Windows file attributes (`FILE_ATTRIBUTE_OFFLINE` / `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`) so scanning OneDrive-synced folders doesn't accidentally force-download gigabytes of cloud-only files.
 - **Live Sync + Reconciliation**: `watchdog` captures create/modify/move/delete events with a debounce queue; a startup/periodic reconciliation walk catches offline edits.
 
@@ -120,27 +120,26 @@ The indexing engine processes files directly via local Python I/O so bulk extrac
 Stores normalized schema across:
 - `approved_roots`: configured root directories and active flags.
 - `files`: `id`, `path`, `root_id`, `filename`, `ext`, `size_bytes`, `mtime_ns`, `sha256`, `status` (`indexed`, `failed`, `needs_ocr`, `skipped_size`, `deleted`), `error_message`, `last_indexed_at`, `topic_id`.
-- `chunks`: `id` (integer primary key shared with FAISS `IndexIDMap2`), `file_id`, `chunk_index`, `page_or_section`, `char_start`, `char_end`, `text`.
+- `chunks`: `id` (integer primary key mapped 1:1 to `NumpyVectorStore` `ids.npy`), `file_id`, `chunk_index`, `page_or_section`, `char_start`, `char_end`, `text`.
 - `chunks_fts` (FTS5 virtual table): indexed text content synced via SQLite triggers/transactions for BM25 ranking and snippet extraction.
 - `topics` / `file_topics`: virtual topic clusters, labels, and confidence scores.
 - `indexing_runs`: checkpoint logs, processed counts, elapsed time, pause/resume state.
 - `audit_log`: timestamp, actor (`agent` / `user`), operation, source, destination, approval status, outcome.
 
-### FAISS Vector Store
-- Uses `faiss.IndexIDMap2(faiss.IndexFlatIP(384))` with L2-normalized `BAAI/bge-small-en-v1.5` embeddings so inner product equals exact cosine similarity.
-- Vector IDs match SQLite `chunks.id` directly—enabling instant deletion (`remove_ids`) on file edits/deletes and effortless SQLite joins for file filters (`ext = '.pdf'`, `mtime > ...`).
-- Scales to `IndexIVFFlat` if total chunk count exceeds ~250k–500k vectors.
+### Vector Store (`NumpyVectorStore` — Not Using FAISS)
+- Uses `NumpyVectorStore` (`app/retrieval/vector_store.py`) storing L2-normalized `BAAI/bge-small-en-v1.5` embeddings (`384` dims, `float32` or `float16`) and `int64` SQLite `chunks.id` mappings in atomic `.npy` snapshots (`vectors.npy`, `ids.npy`, `meta.json`).
+- **Why not FAISS**: `faiss-cpu` (`_swigfaiss.pyd`) was blocked by Windows Application Control on this host. NumPy exact cosine search (`vectors @ query` with `np.argpartition` over blocks) avoids unsigned binary blocks, keeps dependencies lean, supports `remove_ids`, and implements `reconstruct(chunk_id)` for Milestone 5 clustering/similarity.
 
 ### Hybrid Retrieval Pipeline
-1. **Query Analysis**: Extract optional metadata filters (file type, recent timeframe) + search text (applying BGE's recommended query instruction prefix during dense query encoding if beneficial, verified in M3).
+1. **Query Analysis**: Extract optional metadata filters (`extensions`, `modified_after_ns`, `file_id`) and apply BGE's retrieval query prefix during dense query encoding.
 2. **Parallel Candidate Fetch**:
-   - Top-$K$ lexical candidates from SQLite FTS5 (`bm25()`).
-   - Top-$K$ semantic candidates from FAISS (`IndexFlatIP`).
+   - Top-$K$ lexical candidates from SQLite FTS5 (`bm25()`, combining `"all"` and `"any"` token passes).
+   - Top-$K$ semantic candidates from `NumpyVectorStore` (over-fetching when metadata filters are active).
 3. **Reciprocal Rank Fusion (RRF)**:
    $$\text{RRF}(c) = \frac{1}{k + r_{\text{fts}}(c)} + \frac{1}{k + r_{\text{vec}}(c)} \quad (k = 60)$$
    Fuses lexical and dense ranks cleanly without calibration instability.
-4. **Optional Cross-Encoder Rerank**: Reranks top 20–30 fused chunks using a lightweight cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) when high precision is requested.
-5. **Grouping & Result Shaping**: Groups best chunks per document and emits structured `SearchResult` records stored in `ConversationState` for follow-ups.
+4. **Optional Cross-Encoder Rerank**: Reranks top 20 fused chunks using `cross-encoder/ms-marco-MiniLM-L-6-v2` when requested.
+5. **Grouping & Result Shaping**: Groups best chunks per document (`group_by_file=True`) while tracking all `matched_sections`, or keeps chunk-level hits (`group_by_file=False`) for intra-document section lookup.
 
 ---
 

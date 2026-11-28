@@ -3,24 +3,25 @@
 *Last Updated: 2026-11-28*
 
 ## Current Milestone
-**Milestone 2: Document Extraction & Persistent Incremental Indexing** — **Complete & Verified** (21/21 pytest tests passing).
+**Milestone 3: Embeddings, NumPy Vector Store & Hybrid Retrieval** — **Complete & Verified** (24/24 pytest tests passing, including real `BAAI/bge-small-en-v1.5` on RTX 5050 CUDA).
 
 ## Completed Functionality
-- **Milestone 1 (Security, Audit & MCP)**:
-  - `app/core/` (`config.py`, `path_guard.py`, `audit_log.py`, `approval.py`): approved roots, Windows junction/symlink defense, SQLite WAL audit log, fail-closed `ApprovalGate`.
-  - `app/mcp/client.py` & `app/filesystem/local_ops.py`: STDIO `@modelcontextprotocol/server-filesystem@2.4.1` client (`--read-only` / `--confine-roots`), `open_document`, `copy_file`, Recycle Bin `safe_delete`.
-- **Milestone 2 (Extraction, Incremental Indexing & FTS5 Keyword Search)**:
-  - `app/document_processing/` (`models.py`, `extractors.py`, `chunker.py`): Extractors for text/code, PDF (`pymupdf`, page labels + `needs_ocr`), DOCX (headings/tables), PPTX (slides + speaker notes), XLSX (`read_only=True`), plus section-aware overlapping chunking.
-  - `app/indexing/` (`store.py`, `hashing.py`, `win_attributes.py`, `scanner.py`): SQLite WAL schema (`approved_roots`, `files`, `chunks`, `chunks_fts`, `vector_tombstones`, `indexing_runs`), streaming SHA-256, Windows cloud-placeholder skip, unchanged stat skip, move/rename detection without re-extracting, deletion reconciliation, pause/resume checkpoints, and per-file failure isolation.
-  - `app/retrieval/keyword.py`: Safe FTS5 BM25 keyword search (`porter unicode61`, filename + body weighting, snippets, extension & recency filters).
+- **Milestone 1 (Security, Audit & MCP)**: `PathGuard` (approved roots, Windows junction/symlink defense, system/executable blocks), SQLite WAL `AuditLogger`, fail-closed `ApprovalGate`, STDIO `@modelcontextprotocol/server-filesystem@2.4.1` client, and `LocalFilesystemOps` (`open_document`, `copy_file`, Recycle Bin `safe_delete`).
+- **Milestone 2 (Extraction, Incremental Indexing & FTS5 Keyword Search)**: Extractors for text/code, PDF (`pymupdf`, `Page N` + `needs_ocr`), DOCX, PPTX, XLSX (`read_only=True`), section-aware chunker, streaming SHA-256 + move detection + deletion reconciliation + pause/resume checkpoints, and safe FTS5 BM25 keyword search.
+- **Milestone 3 (CUDA Embeddings, Exact NumPy Vector Store & Hybrid RRF Search)**:
+  - **Vector Store Choice (No FAISS)**: Replaced FAISS with `NumpyVectorStore` (`app/retrieval/vector_store.py`) using atomic `.npy` persistence, `int64` chunk IDs, `remove_ids`, and `reconstruct(chunk_id)` after Windows Application Control blocked `faiss-cpu` (`_swigfaiss.pyd`).
+  - `app/retrieval/embeddings.py`: Lazy-loading `SentenceTransformerEmbedder` (`BAAI/bge-small-en-v1.5` on `NVIDIA GeForce RTX 5050 Laptop GPU` via `torch 2.11.0+cu128`) and optional `CrossEncoderReranker`.
+  - `app/indexing/vector_sync.py`: Crash-safe `VectorIndexSynchronizer` syncing SQLite `vector_tombstones` and unembedded chunks (`embedded = 0`).
+  - `app/retrieval/hybrid.py`: `HybridRetriever` combining FTS5 BM25 + `NumpyVectorStore` cosine similarity via Reciprocal Rank Fusion (RRF), metadata filters, optional reranking, and file-level grouping.
 
 ## Current Implementation Status
-- **Environment**: `.venv` (Python 3.12.10) with M1 + M2 packages installed, `node_modules/@modelcontextprotocol/server-filesystem@2.4.1`, isolated Git repo connected to `https://github.com/Ashutosh-2109/Filemind.git`.
-- **Not Yet Implemented (Upcoming Milestones)**: `BAAI/bge-small-en-v1.5` embedder, FAISS `IndexIDMap2`, RRF hybrid search & reranking (M3); Ollama agent orchestrator (M4); duplicates & clustering (M5); Streamlit UI & `watchdog` (M6).
+- **Environment**: `.venv` (Python 3.12.10) with `torch 2.11.0+cu128` (CUDA active on RTX 5050), `sentence-transformers 6.3.0`, `numpy 2.5.5`, `pymupdf`, Office libs, `mcp 2.3.0`; `faiss-cpu` removed/unused.
+- **Not Yet Implemented (Upcoming Milestones)**: Ollama local LLM + `AgentOrchestrator` + conversational follow-ups + verified OS opening (M4); duplicate & similarity detection + HDBSCAN topic clustering (M5); Streamlit UI & `watchdog` (M6).
 
 ## Known Issues & Risks Notes
-1. **Windows `%TEMP%` under `AppData\Local\Temp`**: `PathGuard` intentionally blocks `AppData`, so `pytest.ini` configures `--basetemp=.pytest_cache/tmp` (gitignored) for temp test sandboxes.
-2. **Ollama Not Yet Installed**: Needed before Milestone 4 (3B vs. 7B Q4 model decision open in `DECISIONS.md`).
+1. **Windows Application Control & Unsigned Wheels**: `faiss-cpu` was blocked; prefer signed/pure-Python/already-verified packages (`numpy`, `torch`, `scikit-learn`) going forward.
+2. **Windows `%TEMP%` under `AppData\Local\Temp`**: `pytest.ini` configures `--basetemp=.pytest_cache/tmp` so temp test sandboxes stay outside `AppData`.
+3. **Ollama Not Yet Installed**: Needed before Milestone 4 (3B vs. 7B Q4 model decision open in `DECISIONS.md`).
 
 ## Next Recommended Task
-Proceed to **Milestone 3**: Explain and build the batched `BAAI/bge-small-en-v1.5` embedder (RTX 5050 CUDA + CPU fallback), persistent FAISS `IndexIDMap2` store consuming `chunks.embedded = 0` and `vector_tombstones`, Reciprocal Rank Fusion (RRF), and optional cross-encoder reranking.
+Proceed to **Milestone 4**: Choose/verify the Ollama model (`qwen2.5:3b` vs. `qwen2.5:7b-instruct` Q4 for 8 GB VRAM), build `AgentOrchestrator` with `ConversationState` (`last_results` coreference), grounded comparison, approval gating, and verified Windows document opening.

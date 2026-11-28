@@ -51,13 +51,16 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 
 ---
 
-## ADR-004: Vector Store — FAISS (`IndexIDMap2` + `IndexFlatIP`)
-- **Status**: **Approved** (2026-11-28).
-- **Decision**: Start with `faiss-cpu` using `IndexIDMap2(IndexFlatIP(384))` over L2-normalized embeddings, mapping vector IDs 1:1 to SQLite `chunks.id`.
+## ADR-004: Vector Store — Exact NumPy Disk Store (`NumpyVectorStore`) — NOT Using FAISS
+- **Status**: **Approved & Implemented** (2026-11-28: replaced FAISS with `NumpyVectorStore` after Windows Application Control block).
+- **Context**: `faiss-cpu 1.16.0` (`_swigfaiss.pyd`, unsigned) was blocked by Windows Application Control (`ImportError: DLL load failed while importing _swigfaiss: An Application Control policy has blocked this file`). We must never bypass OS Application Control policies.
+- **Decision**: We are **NOT using FAISS**. Instead, Filemind implements `NumpyVectorStore` (`app/retrieval/vector_store.py`) backed by atomic `.npy` snapshots (`vectors.npy`, `ids.npy`, `meta.json`) behind a clean `VectorStore` Protocol:
+  - Uses L2-normalized `float32` (with optional `float16` storage mode) for exact cosine similarity via chunked matrix multiplication (`np.argpartition` top-K).
+  - Maintains 1:1 SQLite `chunks.id` mapping (`int64`), instant `remove_ids`, and `reconstruct(chunk_id)` for Milestone 5 clustering/similarity.
+  - Relies exclusively on `numpy`, which is already signed/allowed alongside `torch 2.11.0+cu128` on this machine.
 - **Alternatives Considered**:
-  - *ChromaDB*: Convenient bundled store, but pulls heavy server/telemetry/SQLite wrappers and duplicates metadata storage already managed cleanly in our own SQLite schema.
-  - *LanceDB / Qdrant local*: Strong embedded alternatives with integrated filtering; higher dependency complexity than pairing clean SQLite + FAISS while learning vector search mechanics from first principles.
-- **Migration Path**: Because vectors are stored via `IndexIDMap2` with metadata in SQLite, upgrading from exact `IndexFlatIP` to `IndexIVFFlat` or `HNSW` (or even migrating stores) requires no schema change.
+  - *FAISS (`faiss-cpu`)*: Blocked by Windows Application Control on `_swigfaiss.pyd`.
+  - *ChromaDB / LanceDB / Qdrant*: Heavy external dependencies that risk similar unsigned C/Rust extension issues while duplicating metadata already stored in SQLite.
 
 ---
 
