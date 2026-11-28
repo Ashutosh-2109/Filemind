@@ -1,0 +1,121 @@
+# Architecture & Technical Decisions — Filemind
+
+This log captures confirmed decisions, recommended architectural proposals, evaluated alternatives, and unresolved choices awaiting user approval.
+
+---
+
+## Legend
+- **Approved**: Explicitly chosen or confirmed by the user.
+- **Proposed**: Recommended by architect based on requirements and environment audit; **requires user approval before implementation**.
+- **Open**: Alternatives presented; needs explicit user decision.
+
+---
+
+## ADR-000: Project Identity — Filemind
+- **Status**: **Approved** (2026-11-28).
+- **Decision**: Rename project from `RecallAI` to **Filemind**, tracked in GitHub repository `https://github.com/Ashutosh-2109/Filemind.git`.
+
+---
+
+## ADR-001: Hybrid MCP + Direct Python Indexing Architecture
+- **Status**: **Approved** (Core user architecture selection; specific tool wrapping details **Proposed**).
+- **Context**: Need both standardized, sandboxed agent filesystem access and fast indexing across ~400 GB of heterogeneous binary/text documents.
+- **Decision**: Use `@modelcontextprotocol/server-filesystem` over STDIO for interactive agent filesystem tasks, and a standalone Python engine sharing the same `PathGuard` policy for bulk scanning, binary extraction, hashing, chunking, and index building.
+- **Alternatives Considered**:
+  1. *Pure MCP for indexing*: Too slow over JSON-RPC/STDIO; cannot stream binary PDF/DOCX/XLSX cleanly without serialization bloat.
+  2. *Pure Python without MCP*: Loses standardized protocol boundary and MCP learning goals.
+
+---
+
+## ADR-002: MCP Server Choice & Gap Mitigation (`@modelcontextprotocol/server-filesystem`)
+- **Status**: **Proposed** (Pending Milestone 1 live `list_tools()` verification & approval).
+- **Findings from Inspection**:
+  - `@modelcontextprotocol/server-filesystem` (`v2.4.1` on npm; `node v24.14.1` and `npx 11.11.0` available locally) exposes read tools (`read_text_file`, `read_media_file`, `read_multiple_files`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `search_files`, `get_file_info`, `list_allowed_directories`) and mutating tools (`write_file`, `edit_file`, `create_directory`, `move_file`).
+  - It **does NOT expose** `copy_file`, `delete_file`, or `open_file` (OS shell launch).
+- **Proposed Solution**:
+  - Enforce a client-side **MCP Policy Filter** blocking mutating tools by default and requiring explicit `ApprovalGate` confirmation before calling `create_directory` or `move_file`.
+  - Implement missing operations (`copy_file`, soft-delete via `send2trash`, Windows `os.startfile`) in `app/filesystem/local_ops.py` behind the exact same `PathGuard`, `ApprovalGate`, and `AuditLogger`.
+
+---
+
+## ADR-003: Metadata & Keyword Search — SQLite (WAL) + FTS5
+- **Status**: **Proposed** (Awaiting approval).
+- **Context**: Hardware audit shows **15.31 GB total RAM** (~2.07 GB free during normal Windows activity).
+- **Decision**: Use Python's built-in **SQLite** in WAL mode for metadata, file tracking, checkpoints, and audit logs, paired with **SQLite FTS5** (`bm25()`) for keyword/phrase retrieval.
+- **Alternatives Considered**:
+  - *`rank_bm25`*: Pure Python in-memory structure requiring full tokenized corpus in RAM; risks out-of-memory or pagefile thrashing at 400 GB scale.
+  - *Separate DuckDB / Elasticsearch / OpenSearch*: Unnecessary daemon or extra memory/dependency footprint when SQLite FTS5 covers transactional metadata + lexical BM25 in one zero-config file.
+- **Trade-off**: FTS5 handles standard tokenization/phrases well, though complex fuzzy typo matching requires explicit query expansion or trigram tokenizer tuning if desired later.
+
+---
+
+## ADR-004: Vector Store — FAISS (`IndexIDMap2` + `IndexFlatIP`)
+- **Status**: **Proposed** (Awaiting approval).
+- **Decision**: Start with `faiss-cpu` using `IndexIDMap2(IndexFlatIP(384))` over L2-normalized embeddings, mapping vector IDs 1:1 to SQLite `chunks.id`.
+- **Alternatives Considered**:
+  - *ChromaDB*: Convenient bundled store, but pulls heavy server/telemetry/SQLite wrappers and duplicates metadata storage already managed cleanly in our own SQLite schema.
+  - *LanceDB / Qdrant local*: Strong embedded alternatives with integrated filtering; higher dependency complexity than pairing clean SQLite + FAISS while learning vector search mechanics from first principles.
+- **Migration Path**: Because vectors are stored via `IndexIDMap2` with metadata in SQLite, upgrading from exact `IndexFlatIP` to `IndexIVFFlat` or `HNSW` (or even migrating stores) requires no schema change.
+
+---
+
+## ADR-005: Embedding & Reranking Models (`BAAI/bge-small-en-v1.5`)
+- **Status**: **Approved for Embedding Model** (2026-11-28: user approved BGE); Reranker **Proposed**.
+- **Hardware Context**: NVIDIA GeForce RTX 5050 Laptop GPU with **8151 MiB (~8 GB) VRAM**.
+- **Decision**:
+  - Use **`BAAI/bge-small-en-v1.5`** (384-dim, 512-token context, ~130 MB) for fast indexing and strong semantic retrieval with low VRAM usage (~0.2–0.4 GB), leaving ample headroom for a local LLM.
+  - Add optional `cross-encoder/ms-marco-MiniLM-L-6-v2` reranker (~90 MB) applied only to top 20–30 hybrid RRF candidates.
+- **Schema Flexibility**: Database records `embedding_model` and `embedding_dim` so future upgrades trigger clean controlled re-indexing.
+
+---
+
+## ADR-006: Agent Orchestration — Plain Python State Machine First, Evaluate LangGraph Later
+- **Status**: **Proposed** (Awaiting approval).
+- **Decision**: Build Milestones 1–4 using a clean, typed Python `AgentOrchestrator` + `ConversationState` + `ApprovalGate`, then re-evaluate **LangGraph** in Milestone 5/7.
+- **Reasoning**:
+  1. **Learning clarity**: Explicit Python control flow makes tool routing, context injection, prompt-injection boundaries, and conversational result references transparent without framework magic.
+  2. **Deterministic fast-paths**: Commands like *"Open the second one"* can resolve deterministically against `ConversationState.last_results[1]` without unnecessary LLM hops or hallucination risk.
+  3. **Dependency restraint**: Avoids `langgraph`/`langchain-core` churn while retrieval and indexing are the critical engineering focus.
+  4. **Clean upgrade path**: Keeping `AgentState`, `ToolRegistry`, and `ApprovalGate` modular makes swapping the loop to a LangGraph `StateGraph` straightforward later.
+
+---
+
+## ADR-007: Local LLM Runtime & Model Sizing (Ollama)
+- **Status**: **Open / Action Needed Before M4** (Awaiting user decision).
+- **Environment Finding**: `ollama` CLI was not found on `PATH` or standard Windows install locations, though `C:\Users\Ashutosh Pandey\.ollama\models` exists (empty).
+- **Trade-offs on 8 GB VRAM + 15.3 GB RAM**:
+  - **Option A (`qwen2.5:7b-instruct` Q4_K_M, ~4.7 GB VRAM)**: Stronger reasoning and tool-calling accuracy; fits inside 8 GB VRAM alongside `bge-small-en-v1.5` if VRAM is managed cleanly.
+  - **Option B (`qwen2.5:3b` / `llama3.2:3b` Q4_K_M, ~2.0–2.5 GB VRAM)**: Very fast response times and large VRAM safety margin during simultaneous indexing + chat.
+- **Decision Needed**: User approval to install/verify Ollama before Milestone 4 and preference between 3B (speed/headroom) vs. 7B (stronger tool calling/comparison).
+
+---
+
+## ADR-008: Python Interpreter Version for Project Virtual Environment (Python 3.12)
+- **Status**: **Approved** (2026-11-28: user approved changing Python version).
+- **Environment Finding**:
+  - `python` on PATH is **Python 3.10.10**, and **Python 3.14.3** is also installed (`py -0p`).
+  - Official `modelcontextprotocol/python-sdk` (`mcp`) requires **`Python >=3.11`** on current releases, while Python 3.12 has full Windows wheel support for CUDA `torch`, `faiss-cpu`, `pymupdf`, `hdbscan`, `streamlit`, and `PySide6`.
+- **Implementation**: Install **Python 3.12** cleanly alongside existing versions and build Filemind's isolated `.venv` on `py -3.12`.
+
+---
+
+## ADR-009: Document Extraction, Safe Delete & Topic Clustering Libraries
+- **Status**: **Proposed** (Awaiting approval).
+- **Selected Candidates**:
+  - PDF: `PyMuPDF` (`fitz`) — fast, accurate page numbers & bounding info; note AGPL-3.0 license (acceptable for personal local tool; `pypdf` is an MIT/BSD alternative if permissive licensing is preferred).
+  - Office: `python-docx`, `python-pptx`, `openpyxl` (`read_only=True` streaming).
+  - Safe Delete: `send2trash` (moves to Windows Recycle Bin instead of permanent delete).
+  - Filesystem Watcher: `watchdog`.
+  - Topic Clustering: `hdbscan` (with `KMeans`/Agglomerative fallback) so unrelated files can stay unclustered (`-1` noise) instead of being forced into artificial topics.
+
+---
+
+## ADR-010: UI Progression — Streamlit (M6) -> PySide6 (M8)
+- **Status**: **Proposed** (Awaiting approval).
+- **Reasoning**: Streamlit accelerates prototyping chat, search previews, duplicates, and approval workflows in pure Python. Once core behavior stabilizes, PySide6 provides a native Windows desktop UX, low idle memory, and native dialogs without browser tabs.
+
+---
+
+## ADR-011: Isolated Git Repository & GitHub Remote
+- **Status**: **Approved** (2026-11-28).
+- **Decision**: Initialize an isolated `.git` inside `File System Agent/` (avoiding parent `C:\Users\Ashutosh Pandey\.git`), ignore `.venv/`, `data/`, and logs via `.gitignore`, and track work on `https://github.com/Ashutosh-2109/Filemind.git`.

@@ -1,0 +1,179 @@
+# Architecture — Filemind
+
+> **Status:** Milestone 0 Architecture Baseline. Core embedding model (`BAAI/bge-small-en-v1.5`), Python version upgrade, and GitHub repo (`Ashutosh-2109/Filemind.git`) approved; remaining stack items pending final user sign-off before Milestone 1 implementation.
+
+---
+
+## 1. Architectural Pattern: Hybrid MCP + Custom Python Engine
+
+Filemind deliberately splits filesystem responsibilities across two complementary layers so neither safety nor bulk performance is compromised:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│                              User Interface                                │
+│            Streamlit MVP (M6)  ──►  PySide6 Windows App (M8)               │
+└───────────────────────────────────┬────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│                        Agent Orchestration Layer                           │
+│  • Conversation State & Result Pointers (#1..#N)                           │
+│  • Intent / Tool Router + Local LLM (Ollama)                               │
+│  • Approval Gate (blocks mutating/destructive operations until confirmed)  │
+└──────────────┬─────────────────────────────────────────┬───────────────────┘
+               │ Interactive / Agent FS Actions          │ Search, Analysis & Sync
+               ▼                                         ▼
+┌─────────────────────────────────┐       ┌──────────────────────────────────┐
+│   MCP Client & Policy Filter    │       │  Custom Python Indexing & RAG    │
+│ • STDIO transport (mcp SDK)     │       │ • Retrieval (FTS5 + FAISS + RRF) │
+│ • Tool allowlist & safety gate  │       │ • Incremental Scanner & Watchdog │
+└──────────────┬──────────────────┘       │ • Extractors (PDF/DOCX/PPTX/XLSX)│
+               │ JSON-RPC / STDIO         │ • Duplicate & Topic Engines      │
+               ▼                          └──────────────┬───────────────────┘
+┌─────────────────────────────────┐                      │ Direct Python I/O
+│ @modelcontextprotocol/          │                      │ (Shared PathGuard)
+│ server-filesystem (Node/npx)    │                      ▼
+└──────────────┬──────────────────┘       ┌──────────────────────────────────┐
+               │                          │      Local Persistent Store      │
+               ▼                          │ • SQLite (WAL) + FTS5 + AuditLog │
+┌─────────────────────────────────┐       │ • FAISS IndexIDMap2 on disk      │
+│   Local FS Operations Wrapper   │       └──────────────┬───────────────────┘
+│ (copy, Recycle Bin, OS open)    │                      │
+└──────────────┬──────────────────┘                      │
+               └───────────────────┬─────────────────────┘
+                                   ▼
+                 User-Approved Windows Directories Only
+               (Enforced by PathGuard + Junction/Symlink Check)
+```
+
+### Why Hybrid Instead of Pure MCP or Pure Python?
+
+| Approach | Strength | Weakness at 400 GB | Verdict |
+|---|---|---|---|
+| **Pure MCP** (all indexing via MCP `read_text_file`) | Strict process sandbox per request | High JSON-RPC/STDIO serialization overhead across 100k+ files; binary formats (PDF/DOCX/XLSX) require inefficient base64/text wrapping instead of streaming C/Python parsers | Rejected for bulk indexing |
+| **Pure Python** (no MCP) | Maximum raw I/O throughput | No standardized agent protocol, no external sandboxed server boundary, skips core MCP learning objective | Rejected |
+| **Hybrid (Selected)** | **MCP STDIO** provides standardized, sandboxed interactive agent FS access; **Python Engine** handles bulk binary extraction, hashing, chunking, and vector/FTS5 indexing directly | Requires keeping one shared `PathGuard` policy consistent across both layers | **Selected** |
+
+---
+
+## 2. Filesystem Access Layer (MCP Server + Local Wrapper)
+
+### 2.1 MCP Server Evaluation: `@modelcontextprotocol/server-filesystem`
+- **Package**: `@modelcontextprotocol/server-filesystem` (latest npm version observed: `2.4.1`), launched via Node/npx over **STDIO**.
+- **Documented Tool Surface**:
+  - **Read-Only**: `read_text_file` (`read_file`), `read_media_file`, `read_multiple_files`, `list_directory`, `list_directory_with_sizes`, `directory_tree`, `search_files`, `get_file_info`, `list_allowed_directories`.
+  - **Mutating**: `write_file`, `edit_file`, `create_directory`, `move_file`.
+- **Important Gaps Discovered Before Integration**:
+  1. **No `delete_file` tool**: Official server does not expose deletion.
+  2. **No `copy_file` tool**: Official server supports `move_file`, not copy.
+  3. **No `open_file` tool**: Does not launch Windows desktop viewers (`os.startfile`).
+  4. **Mutating tools present by default**: Unless restricted via verified server flags and/or client-side filtering, `write_file`/`edit_file`/`move_file`/`create_directory` are registered on the server.
+
+### 2.2 How the MCP Server Connects to the Agent
+1. Filemind loads `approved_roots` from configuration.
+2. Filemind spawns the MCP server as a local child process via `mcp.client.stdio.stdio_client` using STDIO pipes (`StdioServerParameters`).
+3. `ClientSession.initialize()` completes the JSON-RPC 2.0 capability handshake.
+4. `ClientSession.list_tools()` inspects exact tool names, input schemas, and annotations (`readOnlyHint`, `destructiveHint`) at runtime. (Milestone 1 verifies `v2.4.1` exact flags and tools directly.)
+5. Filemind's **MCP Policy Filter** hides/blocks mutating tools in default read-only mode. When an approved write operation (e.g., `create_directory` or `move_file` for topic organization) is requested, the **Approval Gate** must receive explicit user confirmation before `session.call_tool()` runs.
+6. Changing approved directories cleanly restarts the STDIO MCP subprocess with the updated root list.
+
+### 2.3 Complementing Missing Capabilities Safely (`app/filesystem/`)
+Operations absent from `@modelcontextprotocol/server-filesystem` (`copy_file`, soft-delete to Windows Recycle Bin via `send2trash`, and OS file launching via `os.startfile`) live in a small, auditable `app/filesystem/` module that:
+- Validates all source and destination paths through `PathGuard`.
+- Enforces the same `ApprovalGate` for `copy_file` and `safe_delete`.
+- Writes immutable entries to `AuditLogger` in SQLite.
+
+---
+
+## 3. Custom Python Indexing Engine (Independent of MCP)
+
+The indexing engine processes files directly via local Python I/O so bulk extraction never bottlenecks on MCP STDIO pipes.
+
+```text
+[Approved Roots]
+       │  os.scandir + PathGuard + Exclusion Rules + Size Cap + Cloud Placeholder Check
+       ▼
+[Incremental Change Detector] ──(size & mtime unchanged)──► [Skip]
+       │ (new or changed stat)
+       ▼
+[Streaming SHA-256 (1 MB chunks)] ──(hash matches moved path)──► [Update Path Metadata Only]
+       │ (new or modified content)
+       ▼
+[Format Extractor] ──► (0-text PDF?) ──► [Mark needs_ocr / Skip]
+ (PyMuPDF / python-docx / python-pptx / openpyxl / text)
+       │
+       ▼
+[Section-Aware Chunker] (chunk_text, page/slide/sheet, offsets)
+       │
+       ├──► [SQLite FTS5 Insert] (Keyword / BM25 Index)
+       └──► [Batched BGE Embeddings (BAAI/bge-small-en-v1.5, RTX 5050 / CPU)] ──► [FAISS IndexIDMap2]
+```
+
+### Key Design Properties
+- **Fast Pre-Filter**: Checks `(normalized_path, size_bytes, mtime_ns)` against SQLite before reading or hashing file contents.
+- **Move Awareness**: If a file moves or is renamed within approved roots, matching SHA-256 avoids expensive re-extraction and re-embedding.
+- **Checkpointing & Crash Recovery**: Commits SQLite batches every $N$ files (e.g., 25–50 files) and writes FAISS snapshots atomically (`write temp -> replace`). Interrupted runs resume from the last committed state.
+- **Windows Cloud Placeholder Protection**: Checks Windows file attributes (`FILE_ATTRIBUTE_OFFLINE` / `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`) so scanning OneDrive-synced folders doesn't accidentally force-download gigabytes of cloud-only files.
+- **Live Sync + Reconciliation**: `watchdog` captures create/modify/move/delete events with a debounce queue; a startup/periodic reconciliation walk catches offline edits.
+
+---
+
+## 4. Storage & Retrieval Architecture
+
+### SQLite (WAL Mode) + FTS5
+Stores normalized schema across:
+- `approved_roots`: configured root directories and active flags.
+- `files`: `id`, `path`, `root_id`, `filename`, `ext`, `size_bytes`, `mtime_ns`, `sha256`, `status` (`indexed`, `failed`, `needs_ocr`, `skipped_size`, `deleted`), `error_message`, `last_indexed_at`, `topic_id`.
+- `chunks`: `id` (integer primary key shared with FAISS `IndexIDMap2`), `file_id`, `chunk_index`, `page_or_section`, `char_start`, `char_end`, `text`.
+- `chunks_fts` (FTS5 virtual table): indexed text content synced via SQLite triggers/transactions for BM25 ranking and snippet extraction.
+- `topics` / `file_topics`: virtual topic clusters, labels, and confidence scores.
+- `indexing_runs`: checkpoint logs, processed counts, elapsed time, pause/resume state.
+- `audit_log`: timestamp, actor (`agent` / `user`), operation, source, destination, approval status, outcome.
+
+### FAISS Vector Store
+- Uses `faiss.IndexIDMap2(faiss.IndexFlatIP(384))` with L2-normalized `BAAI/bge-small-en-v1.5` embeddings so inner product equals exact cosine similarity.
+- Vector IDs match SQLite `chunks.id` directly—enabling instant deletion (`remove_ids`) on file edits/deletes and effortless SQLite joins for file filters (`ext = '.pdf'`, `mtime > ...`).
+- Scales to `IndexIVFFlat` if total chunk count exceeds ~250k–500k vectors.
+
+### Hybrid Retrieval Pipeline
+1. **Query Analysis**: Extract optional metadata filters (file type, recent timeframe) + search text (applying BGE's recommended query instruction prefix during dense query encoding if beneficial, verified in M3).
+2. **Parallel Candidate Fetch**:
+   - Top-$K$ lexical candidates from SQLite FTS5 (`bm25()`).
+   - Top-$K$ semantic candidates from FAISS (`IndexFlatIP`).
+3. **Reciprocal Rank Fusion (RRF)**:
+   $$\text{RRF}(c) = \frac{1}{k + r_{\text{fts}}(c)} + \frac{1}{k + r_{\text{vec}}(c)} \quad (k = 60)$$
+   Fuses lexical and dense ranks cleanly without calibration instability.
+4. **Optional Cross-Encoder Rerank**: Reranks top 20–30 fused chunks using a lightweight cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) when high precision is requested.
+5. **Grouping & Result Shaping**: Groups best chunks per document and emits structured `SearchResult` records stored in `ConversationState` for follow-ups.
+
+---
+
+## 5. Agent Orchestration & Conversational Memory
+
+### Initial Orchestration Design (Proposed: Plain Python State Machine)
+Instead of pulling in LangGraph prematurely, Milestones 1–4 implement a transparent Python `AgentOrchestrator`:
+- **`ConversationState`**: Holds chat turns, active directory scope, and `last_results: list[SearchResult]` (mapping ordinal references like *"the second one"* or *"these three documents"* deterministically to verified `file_id` and `path`).
+- **Tool Router**: Selects between:
+  - Hybrid Retrieval (`search_documents`, `search_within_document`, `find_recent_files`).
+  - MCP Read Tools (`list_directory`, `get_file_info`, `read_text_file`).
+  - Analysis Engines (`find_duplicates`, `find_similar_documents`, `list_topics`).
+  - Local LLM (Ollama) for query reformulation, multi-document comparison/synthesis, and natural responses grounded strictly in retrieved snippets.
+  - Gated Mutations (`move_file`, `create_directory`, `copy_file`, `safe_delete`) -> emits a `PendingApproval` object and halts execution until the user confirms in UI/CLI.
+- **Future Evaluation**: Re-evaluate **LangGraph** once multi-step interactive planning graphs and cross-session durable workflow checkpoints become beneficial (Milestone 5/7).
+
+---
+
+## 6. Security & Filesystem Safety Model
+
+**Core Principle:** *Never treat an LLM prompt or tool docstring as a security boundary. Enforce every security invariant deterministically in code.*
+
+1. **Read-Only Default**: Mutating tools are disabled or blocked behind `ApprovalGate` by default.
+2. **Canonical Path Validation (`PathGuard`)**:
+   - Normalize paths via `Path.resolve(strict=...)`.
+   - Verify target lies inside an `approved_root` using `is_relative_to()` (also prevents Windows case-sensitivity bypasses and `..` traversal).
+   - Detect and block symlink/junction escapes pointing outside approved roots.
+3. **Hard System Exclusions**: Always reject OS/sensitive paths (`C:\Windows`, `Program Files`, `AppData`, `$RECYCLE.BIN`, `System Volume Information`, `.ssh`, `.git`, `.venv`).
+4. **Prompt Injection Resistance**: Document snippets read from disk or returned by MCP are fenced as untrusted data; only explicit user UI clicks/confirmations unlock state-changing operations.
+5. **No Execution**: Discovered files are never passed to `subprocess`, `eval`, or shell execution—only parsed by safe data extractors or opened via OS document association upon user request.
+6. **Soft Deletion Only**: When file deletion is explicitly approved, move to the Windows Recycle Bin (`send2trash`) rather than permanent `os.unlink`.
+7. **Audit Logging**: Every mutating attempt (approved, rejected, succeeded, failed) is logged persistently in SQLite `audit_log`.

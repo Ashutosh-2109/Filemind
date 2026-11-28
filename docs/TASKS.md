@@ -1,0 +1,87 @@
+# Tasks — Filemind
+
+Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked / Needs Approval
+
+---
+
+## Milestone 0: Planning, Environment Audit & Repository Setup
+- [x] Inspect workspace and Windows development environment (Python, Node/npx, GPU/VRAM, RAM, disk, Ollama, Git)
+- [x] Evaluate Hybrid MCP + Custom Python Indexing architecture
+- [x] Inspect `@modelcontextprotocol/server-filesystem` tool capabilities and gaps
+- [x] Compare LangGraph vs. plain Python orchestration
+- [x] Evaluate storage, retrieval, embedding, extraction, and UI candidates
+- [x] Rename project to **Filemind** and update living documentation suite (`README.md` + `docs/*.md`)
+- [x] Obtain approval for Python 3.12 upgrade, `BAAI/bge-small-en-v1.5`, and GitHub repo `Ashutosh-2109/Filemind.git`
+- [/] Initialize isolated `.git` repository, `.gitignore`, and push documentation baseline to `origin/main`
+- [!] Obtain explicit sign-off on remaining proposed stack items (SQLite+FTS5+FAISS, plain Python orchestration, M1 package install) to begin Milestone 1
+
+---
+
+## Milestone 1: Scaffolding, Security Layer & MCP Integration
+- [ ] Install/verify Python 3.12 and create dedicated `.venv` with Milestone 1 dependencies
+- [ ] Implement `app/core/config.py`, `app/core/path_guard.py`, and `app/core/audit_log.py`
+- [ ] Implement `app/mcp/client.py` (STDIO connection to `@modelcontextprotocol/server-filesystem`)
+- [ ] Verify live `list_tools()` output and implement read-only policy filter + approval wrapper
+- [ ] Implement `app/filesystem/local_ops.py` (`copy_file`, `send2trash` delete, `os.startfile` open)
+- [ ] Create small synthetic test corpus under `tests/fixtures/sample_corpus/`
+- [ ] Write and pass security + MCP integration tests (`pytest`)
+
+---
+
+## Milestone 2: Extraction & Persistent Incremental Indexing
+- [ ] Implement SQLite schema (`approved_roots`, `files`, `chunks`, `chunks_fts`, `indexing_runs`, `audit_log`)
+- [ ] Implement format extractors (`txt/md/code`, `PyMuPDF`, `python-docx`, `python-pptx`, `openpyxl`)
+- [ ] Implement section-aware chunker with page/slide/sheet provenance
+- [ ] Implement incremental scanner (exclusion rules, size cap, OneDrive placeholder check, SHA-256 hashing, move detection, checkpoints, pause/resume, failed-file retry tracking)
+- [ ] Write and pass incremental indexing & FTS5 keyword search tests
+
+---
+
+## Milestone 3: Embeddings, FAISS & Hybrid Retrieval
+- [ ] Implement batched `SentenceTransformer` embedder (`BAAI/bge-small-en-v1.5` on RTX 5050 CUDA + CPU fallback)
+- [ ] Implement persistent FAISS `IndexIDMap2` store with atomic saves and vector removal
+- [ ] Implement Hybrid Retriever (FTS5 BM25 + FAISS cosine + Reciprocal Rank Fusion)
+- [ ] Implement optional cross-encoder reranking and metadata filtering
+- [ ] Evaluate search quality across keyword-only, semantic-only, and hybrid test queries
+
+---
+
+## Milestone 4: Conversational Agent, Local LLM & Document Opening
+- [ ] Install/verify Ollama and pull approved lightweight local model
+- [ ] Implement `AgentOrchestrator` with `ConversationState` (`last_results` context)
+- [ ] Implement deterministic follow-up resolver (*"open the second one"*, *"find section about..."*)
+- [ ] Implement grounded multi-document comparison & citation formatting
+- [ ] Implement human approval gate for any mutating request
+- [ ] Implement verified document opening + in-app page/snippet preview fallback
+- [ ] Verify all 9 core query workflows via CLI harness & automated tests
+
+---
+
+## Milestone 5: Duplicate Detection & Topic Organization
+- [ ] Implement exact duplicate detection (SHA-256 grouping + reclaimable byte summary)
+- [ ] Implement semantic near-duplicate detection (doc-level & chunk-level overlap snippets)
+- [ ] Implement topic clustering (`HDBSCAN` + `KMeans` fallback) and virtual collections
+- [ ] Implement optional LLM topic label generation from cluster snippets
+- [ ] Implement approval-gated physical reorganization via MCP + index reconciliation
+- [ ] Write and pass duplicate & clustering tests
+
+---
+
+## Milestone 6: Streamlit UI & Live Filesystem Watching
+- [ ] Implement `watchdog` debounced file monitor + startup reconciliation
+- [ ] Build Streamlit multi-view interface (Chat, Folder/Index Manager, Search & Previews, Duplicates, Virtual Topics, Approvals/Audit Log)
+- [ ] Verify non-blocking indexing progress, pause/resume UI, and approval flows
+
+---
+
+## Milestone 7: Scale Readiness (~400 GB) & Evaluation
+- [ ] Build read-only Folder Inventory Profiler (extension/size/cloud-placeholder audit)
+- [ ] Profile RAM/VRAM usage and tune chunk batching / FAISS index type if needed
+- [ ] Re-evaluate LangGraph vs. current Python orchestrator
+- [ ] Incrementally onboard user-approved folders after dry-run review
+
+---
+
+## Milestone 8: Native Desktop UI (PySide6) — Future
+- [ ] Design PySide6 desktop shell, worker thread signals, native folder picker, and preview pane
+- [ ] Migrate UI layer cleanly while reusing core `app/` engine modules
