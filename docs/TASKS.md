@@ -12,7 +12,7 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 - [x] Evaluate storage, retrieval, embedding, extraction, and UI candidates
 - [x] Rename project to **Filemind** and update living documentation suite (`README.md` + `docs/*.md`)
 - [x] Obtain approval for Python 3.12 upgrade, `BAAI/bge-small-en-v1.5`, and GitHub repo `Ashutosh-2109/Filemind.git`
-- [/] Initialize isolated `.git` repository, `.gitignore`, and push documentation baseline to `origin/main`
+- [x] Initialize isolated `.git` repository, `.gitignore`, and push documentation baseline to `origin/main`
 - [!] Obtain explicit sign-off on remaining proposed stack items (SQLite+FTS5+FAISS, plain Python orchestration, M1 package install) to begin Milestone 1
 
 ---

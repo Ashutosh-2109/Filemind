@@ -12,7 +12,7 @@
 - Approved choices recorded: Python version change (target Python 3.12), `BAAI/bge-small-en-v1.5` embeddings, and GitHub repo `https://github.com/Ashutosh-2109/Filemind.git`.
 
 ## Current Implementation Status
-- **Workspace**: Documentation (`README.md`, `docs/*.md`) and `.gitignore` ready; initializing isolated `.git` and linking `origin`.
+- **Workspace**: Documentation (`README.md`, `docs/*.md`) and `.gitignore` committed and pushed to `https://github.com/Ashutosh-2109/Filemind.git` (`main` branch).
 - **Environment Notes**:
   - OS/Hardware: Windows 11 Home (64-bit), Ryzen 7 250, 15.31 GB RAM (~2.07 GB free during inspection), RTX 5050 Laptop GPU (8151 MiB VRAM), `C:` 209.9 GB free, `A:` 130.4 GB free.
   - Python: `3.10.10` and `3.14.3` currently installed (`py -0p`); `winget` available to add Python `3.12` for clean `mcp >=3.11` + ML/GUI wheel support.
