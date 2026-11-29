@@ -32,9 +32,15 @@ class FunctionWorker(QtCore.QRunnable):
         try:
             result = self.fn(*self.args, **self.kwargs)
         except Exception as exc:  # pragma: no cover - defensive runtime bridge
-            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+            try:
+                self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
+            except RuntimeError:
+                pass
         else:
-            self.signals.finished.emit(result)
+            try:
+                self.signals.finished.emit(result)
+            except RuntimeError:
+                pass
 
 
 class _CallbackBridge(QtCore.QObject):
