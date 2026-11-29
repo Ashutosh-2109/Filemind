@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 5 Complete & Verified (Exact & Semantic Duplicate Detection, HDBSCAN/KMeans Virtual Topic Organization, and Gated MCP Physical Organization passing 32/32 tests). Next up: **Milestone 6 (Streamlit UI & Live Watchdog Sync)**.
+> **Project Status:** Milestone 6 Complete & Verified (Debounced `watchdog` Live Sync, `WorkspaceService`, and 5-Tab Streamlit UI passing all tests). Next up: **Milestone 7 (400 GB Scale Inventory Profiler & Readiness Tuning)**.
 
 Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -91,6 +91,12 @@ npm install
 
 ### Configuration
 Copy [config/settings.example.yaml](config/settings.example.yaml) to `config/local_settings.yaml` (gitignored) and add only explicit folders you wish to expose in `approved_roots`. Keep `security.read_only: true` unless testing approved modifications.
+
+### Running the Streamlit Web UI (Milestone 6)
+
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run app/ui/streamlit_app.py
+```
 
 ### Running the Interactive CLI (Milestone 4)
 

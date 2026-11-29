@@ -6,7 +6,7 @@ import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from app.core.config import IndexingConfig
 from app.core.path_guard import PathGuard, PathSecurityError
@@ -185,6 +185,88 @@ class IncrementalIndexer:
             self.store.finish_run(run_id, status="completed")
             if progress_callback is not None:
                 progress_callback(progress)
+            return progress
+        except Exception:
+            progress.status = "failed"
+            self._flush_checkpoint(progress)
+            self.store.finish_run(run_id, status="failed")
+            raise
+
+    def sync_paths(
+        self,
+        paths: Sequence[str | Path],
+        *,
+        notes: str = "watchdog_sync",
+    ) -> IndexingProgress:
+        """Incrementally index, re-attach moved, or delete a batch of changed paths."""
+        if not paths:
+            return IndexingProgress(run_id=0, status="completed")
+
+        run_id = self.store.start_run(notes=notes)
+        progress = IndexingProgress(run_id=run_id)
+        max_bytes = self.config.max_file_size_mb * 1024 * 1024
+        seen_norm: set[str] = set()
+
+        try:
+            for raw in paths:
+                candidate = Path(raw)
+                try:
+                    validated = self.path_guard.validate_path(candidate, must_exist=False)
+                except PathSecurityError:
+                    continue
+
+                norm = normalize_win_path(validated)
+                if norm in seen_norm:
+                    continue
+                seen_norm.add(norm)
+
+                if not os.path.lexists(validated):
+                    progress.current_path = str(validated)
+                    progress.files_scanned += 1
+                    existing = self.store.get_file_by_norm_path(norm)
+                    if existing is not None and existing.status != "deleted":
+                        progress.files_deleted += self.store.mark_files_deleted([existing.id])
+                        continue
+                    # Handle deleted or moved folders containing indexed files.
+                    dir_prefix = norm + os.sep
+                    for root in self.path_guard.approved_roots:
+                        if validated.is_relative_to(root):
+                            root_id = self.store.ensure_root(root)
+                            missing_ids = [
+                                rec.id
+                                for rec in self.store.list_active_files_under_root(root_id)
+                                if rec.norm_path.startswith(dir_prefix) and not Path(rec.path).exists()
+                            ]
+                            if missing_ids:
+                                progress.files_deleted += self.store.mark_files_deleted(missing_ids)
+                    continue
+
+                if validated.is_dir() or not self.extractors.supports(validated):
+                    continue
+
+                matched_root: Path | None = None
+                for root in self.path_guard.approved_roots:
+                    if validated.is_relative_to(root):
+                        matched_root = root
+                        break
+                if matched_root is None:
+                    continue
+
+                root_id = self.store.ensure_root(matched_root)
+                progress.current_path = str(validated)
+                progress.files_scanned += 1
+                self._process_single_file(
+                    root_id=root_id,
+                    file_path=validated,
+                    norm_path=norm,
+                    max_bytes=max_bytes,
+                    force_retry_failed=False,
+                    progress=progress,
+                )
+
+            progress.status = "completed"
+            self._flush_checkpoint(progress)
+            self.store.finish_run(run_id, status="completed")
             return progress
         except Exception:
             progress.status = "failed"

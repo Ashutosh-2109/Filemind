@@ -50,3 +50,12 @@
   - Wired `"duplicates"`, `"similar documents"`, `"organize topics"`, and gated physical organization intents into `AgentOrchestrator` (`app/agent/orchestrator.py`) and `ConversationState`.
   - Added `tests/test_duplicates_and_topics.py` and verified all 32 tests pass.
 - **Outcome**: Milestone 5 complete and verified. Ready for **Milestone 6 (Streamlit UI & Live Watchdog Sync)** upon user approval.
+
+## 2026-11-29 — Session 7: Milestone 6 — Debounced Watchdog Sync, WorkspaceService & Streamlit UI
+- **Activities**:
+  - Added `watchdog>=4.0.0` and `streamlit>=1.39.0` to `requirements.txt` and installed into `.venv` (`watchdog 7.1.1`, `streamlit 1.67.0`).
+  - Added `IncrementalIndexer.sync_paths()` (`app/indexing/scanner.py`) supporting single-file and folder-deletion incremental updates.
+  - Implemented `LiveIndexWatcher` (`app/indexing/watcher.py`) using Windows `watchdog` with debouncing, Office `~$` temp lockfile exclusion, and `RLock` vector-sync safety.
+  - Implemented `WorkspaceService` (`app/ui/service.py`) managing approved roots, `local_settings.yaml` persistence, background pause/resume indexing, watcher toggle, search, previews, duplicates, topic plans, and approvals.
+  - Built 5-tab Streamlit UI (`app/ui/streamlit_app.py`) and verified via `LiveIndexWatcher` + `WorkspaceService` + Streamlit `AppTest` suite.
+- **Outcome**: Milestone 6 complete and verified. Ready for **Milestone 7 (Scale Profiling, LangGraph Evaluation & Controlled Rollout)** upon user approval.

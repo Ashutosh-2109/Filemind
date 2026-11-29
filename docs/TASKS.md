@@ -69,9 +69,11 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 ---
 
 ## Milestone 6: Streamlit UI & Live Filesystem Watching
-- [ ] Implement `watchdog` debounced file monitor + startup reconciliation
-- [ ] Build Streamlit multi-view interface (Chat, Folder/Index Manager, Search & Previews, Duplicates, Virtual Topics, Approvals/Audit Log)
-- [ ] Verify non-blocking indexing progress, pause/resume UI, and approval flows
+- [x] Install `watchdog` and `streamlit` into `.venv`
+- [x] Implement `watchdog` debounced file monitor (`app/indexing/watcher.py`) + `IncrementalIndexer.sync_paths`
+- [x] Implement testable `WorkspaceService` controller (`app/ui/service.py`) with background pause/resume indexing & thread locking
+- [x] Build Streamlit multi-view interface (`app/ui/streamlit_app.py`: Chat, Search & Previews, Duplicates & Similar, Topics & Organize, Health & Audit Log)
+- [x] Verify live watcher sync, background indexing, and Streamlit `AppTest` smoke check (`tests/test_watcher_and_ui_service.py`)
 
 ---
 
