@@ -132,3 +132,14 @@ This log captures confirmed decisions, recommended architectural proposals, eval
   - `AgentOrchestrator` (`app/agent/orchestrator.py`) covers hybrid search, deterministic ordinal coreference, PDF section lookup, multi-document comparison (`qwen2.5:7b`), MCP inspection, duplicate detection, virtual topic clustering, and multi-file approval-gated physical moves with transparent Python control flow and zero framework overhead.
   - Host RAM remains constrained (15.31 GB total, ~2 GB free under desktop load alongside 4.7 GB `qwen2.5:7b` VRAM), making extra `langgraph` / `langchain-core` dependencies unnecessary for Filemind's interactive single-turn + pending-confirmation state machine.
 - **Decision**: **Keep plain-Python `AgentOrchestrator` for Filemind v1.0**. Revisit LangGraph only if a future milestone requires multi-day durable workflow checkpoints surviving process restarts or autonomous cyclical research sub-graphs.
+
+---
+
+## ADR-013: Native Windows Desktop UI Architecture (PySide6 6.12)
+- **Status**: **Approved & Implemented** (2026-11-29).
+- **Decision**: Build `app/ui/desktop/` + `app/ui/desktop_app.py` directly on top of `WorkspaceService` (`app/ui/service.py`) without duplicating business logic from `app/ui/streamlit_app.py`.
+- **Technical Choices**:
+  - **Thread-Safe Async Execution (`workers.py`)**: Uses dedicated per-window `QThreadPool` + `FunctionWorker(QRunnable)` with `setAutoDelete(False)` and a main-thread `_CallbackBridge(QObject)` connected via `Qt.ConnectionType.QueuedConnection`, keeping chat, hybrid search, preview loading, duplicate scans, HDBSCAN clustering, and `FolderProfiler` scans non-blocking at 60 FPS.
+  - **HTML-Escaped Chat & Safe Previews**: Escapes all document snippets/messages (`html.escape`) before `QTextBrowser.setHtml` and routes file previews/opens/deletions through `WorkspaceService` (`PathGuard` + `ApprovalGate`).
+  - **System Tray & Native Dialogs**: Uses `QFileDialog.getExistingDirectory`, native confirmation `QMessageBox` prompts, dark Fusion palette + QSS (`theme.py`), and `QSystemTrayIcon` when available.
+  - **Headless Verification**: Verified via `QT_QPA_PLATFORM=offscreen` in `tests/test_desktop_ui.py` alongside the full regression suite.

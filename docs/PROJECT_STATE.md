@@ -3,22 +3,22 @@
 *Last Updated: 2026-11-29*
 
 ## Current Milestone
-**Milestone 7: Scale Readiness (~400 GB) & Evaluation** — **Tooling Complete & Verified** (`37 passed in 48.37s`, 0 warnings).
+**Milestone 8: Native Windows Desktop UI (PySide6)** — **Complete & Ready** (Milestones 1–8 implemented).
 
 ## Completed Functionality
-- **Milestones 1–6**: Security (`PathGuard`, `AuditLogger`, `ApprovalGate`), STDIO MCP (`@modelcontextprotocol/server-filesystem@2.4.1`), `LocalFilesystemOps`, extractors & chunker, SQLite WAL + FTS5 incremental indexer, `BAAI/bge-small-en-v1.5` (RTX 5050 CUDA), `NumpyVectorStore` (no FAISS), hybrid RRF + reranking, Ollama `qwen2.5:7b` (`Q4_K_M`) `AgentOrchestrator` + CLI, exact & semantic duplicate detection, HDBSCAN/KMeans virtual & gated physical topic organization, `watchdog` live sync, and 5-tab Streamlit UI.
-- **Milestone 7 (Scale Readiness & Evaluation)**:
-  - `app/indexing/profiler.py`: Stat-only dry-run `FolderProfiler` + CLI (`python -m app.indexing.profiler --root ...`) + `WorkspaceService.profile_workspace()` + Streamlit Health tab trigger.
-  - `app/core/config.py`: Scale tuning knobs (`vector_dtype="float16"/"float32"`, `embed_batch_size`, `sync_batch_size`, `checkpoint_batch_size`) wired through CLI and `WorkspaceService`.
-  - `docs/DECISIONS.md` (`ADR-012`): Completed evaluation keeping plain-Python `AgentOrchestrator` over LangGraph for v1.0.
+- **Milestones 1–7**: Security (`PathGuard`, `AuditLogger`, `ApprovalGate`), STDIO MCP (`@modelcontextprotocol/server-filesystem@2.4.1`), `LocalFilesystemOps`, extractors & chunker, SQLite WAL + FTS5 incremental indexer, `BAAI/bge-small-en-v1.5` (RTX 5050 CUDA), `NumpyVectorStore` (no FAISS), hybrid RRF + reranking, Ollama `qwen2.5:7b` (`Q4_K_M`) `AgentOrchestrator` + CLI, exact & semantic duplicate detection, HDBSCAN/KMeans virtual & gated physical topic organization, `watchdog` live sync, 5-tab Streamlit UI, read-only `FolderProfiler`, `float16` / batch scale tuning, and LangGraph evaluation (`ADR-012`).
+- **Milestone 8 (Native Windows Desktop UI — `PySide6 6.12`)**:
+  - `app/ui/desktop/`: Modular native desktop interface (`theme.py`, `workers.py` with `QThreadPool` + `_CallbackBridge`, `widgets.py`, `sidebar.py`, `tabs_discovery.py`, `tabs_maintenance.py`, `main_window.py`) + launcher `app/ui/desktop_app.py`.
+  - Features native `QFileDialog` folder picker, live indexing progress & metrics, `watchdog` toggle, async Ollama health check, inline confirmation banners, preview pane, duplicate & topic management, dry-run profiler, audit log viewer, and `QSystemTrayIcon` (`ADR-013`).
+  - Offscreen GUI verification suite in `tests/test_desktop_ui.py`.
 
 ## Current Implementation Status
-- **Environment**: `.venv` (Python 3.12.10), `Ollama 0.40.19` + `qwen2.5:7b`, `@modelcontextprotocol/server-filesystem@2.4.1`.
-- **Not Yet Implemented / Pending User Direction**: Onboarding real personal directories (always starts with explicit user dry-run via `FolderProfiler`), and **Milestone 8 (Native Windows PySide6 Desktop UI)**.
+- **Environment**: `.venv` (Python 3.12.10), `PySide6 6.12.0`, `Ollama 0.40.19` + `qwen2.5:7b`, `@modelcontextprotocol/server-filesystem@2.4.1`.
+- **Not Yet Implemented / Pending User Direction**: Onboarding Ashutosh's selected clean study folders (e.g., 5 semester/textbook folders inside `Engineering`) into permanent `config/local_settings.yaml`.
 
 ## Known Issues & Risks Notes
 1. **Windows Application Control**: `faiss-cpu` remains unused (`ADR-004` uses `NumpyVectorStore`).
 2. **Large-Folder Onboarding**: Run `python -m app.indexing.profiler --root "<folder>"` first and consider switching `retrieval.vector_dtype: "float16"` in `config/local_settings.yaml` before indexing >100k chunks.
 
 ## Next Recommended Task
-Either dry-run profile a real user-chosen study folder (`python -m app.indexing.profiler --root ...`) before onboarding it, or proceed to **Milestone 8 (Native Windows Desktop UI with PySide6)**.
+Launch the PySide6 desktop app (`python -m app.ui.desktop_app`) or configure approved study folders in `config/local_settings.yaml`.

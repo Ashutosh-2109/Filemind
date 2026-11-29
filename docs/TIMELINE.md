@@ -67,3 +67,11 @@
   - Evaluated LangGraph vs. the working plain-Python `AgentOrchestrator` in `ADR-012`, recommending keeping plain Python for v1.0 simplicity and minimal RAM footprint.
   - Verified 25,000 x 384 `float16` blocked cosine search (<20 MB on disk, <1s search) and full regression suite (`tests/test_profiler_and_scale.py`).
 - **Outcome**: Milestone 7 readiness tooling complete; personal directories remain untouched pending explicit user folder selection or Milestone 8 (`PySide6` desktop UI).
+
+## 2026-11-29 — Session 9: Real-Folder Dry-Run Evaluation (`Engineering`) & Milestone 8 — Native PySide6 Desktop UI
+- **Activities**:
+  - Ran strictly read-only `FolderProfiler` against `C:\Users\Ashutosh Pandey\Documents\Engineering` (`29,919` files / `13.24 GB`, identifying `12,504` `.json` files inside `CODING\Club Interview` vs. `900` core course/textbook files across 5 study folders) and verified read-only `float16` indexing + hybrid search + duplicate/topic analysis on `Winter Sem 4 26-27` (`77` indexed, `1,606` chunks, `0` files deleted/modified).
+  - Installed `PySide6 6.12.0` cleanly into `.venv` (verified all Qt DLLs pass Windows Application Control) and pinned `PySide6>=6.8.0` in `requirements.txt`.
+  - Implemented modular PySide6 desktop app under `app/ui/desktop/` (`theme.py`, `workers.py`, `widgets.py`, `sidebar.py`, `tabs_discovery.py`, `tabs_maintenance.py`, `main_window.py`) and CLI launcher `app/ui/desktop_app.py`, reusing `WorkspaceService` cleanly.
+  - Added `tests/test_desktop_ui.py` (offscreen Qt tests for indexing, search/preview, chat confirmation banners, duplicates, topics, dry-run profiler, and policy toggles) and recorded `ADR-013`.
+- **Outcome**: Milestone 8 Native Windows Desktop UI complete and verified.

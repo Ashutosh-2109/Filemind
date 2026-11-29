@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 7 Scale Readiness Complete & Verified (Dry-Run Folder Inventory Profiler, `float16` / batch scale tuning, and LangGraph evaluation complete). Ready for controlled folder onboarding or **Milestone 8 (Native PySide6 Windows Desktop UI)**.
+> **Project Status:** Milestone 8 Complete & Verified — Native Windows **PySide6** Desktop UI + Streamlit UI, read-only `FolderProfiler`, `float16` scale tuning, RTX 5050 CUDA BGE embeddings, Ollama `qwen2.5:7b` (`Q4_K_M`), MCP STDIO integration, and full security gating.
 
 Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -96,6 +96,12 @@ Copy [config/settings.example.yaml](config/settings.example.yaml) to `config/loc
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.indexing.profiler --root "C:\path\to\folder"
+```
+
+### Running the Native Windows Desktop UI (Milestone 8 — PySide6)
+
+```powershell
+.\.venv\Scripts\python.exe -m app.ui.desktop_app
 ```
 
 ### Running the Streamlit Web UI (Milestone 6)

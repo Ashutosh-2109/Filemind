@@ -85,6 +85,6 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 
 ---
 
-## Milestone 8: Native Desktop UI (PySide6) — Future
-- [ ] Design PySide6 desktop shell, worker thread signals, native folder picker, and preview pane
-- [ ] Migrate UI layer cleanly while reusing core `app/` engine modules
+## Milestone 8: Native Desktop UI (PySide6) — Complete
+- [x] Design PySide6 desktop shell (`app/ui/desktop/`), worker thread signals (`BackgroundTaskRunner` + `_CallbackBridge`), native folder picker, confirmation banners, system tray, and preview pane
+- [x] Migrate UI layer cleanly while reusing `WorkspaceService` (`app/ui/desktop_app.py`) and verify offscreen GUI tests (`tests/test_desktop_ui.py`)

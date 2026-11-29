@@ -27,3 +27,6 @@ scikit-learn>=1.5.0
 # --- Milestone 6: Live Filesystem Watching & Streamlit Prototype UI ---
 watchdog>=4.0.0
 streamlit>=1.39.0
+
+# --- Milestone 8: Native Windows Desktop UI ---
+PySide6>=6.8.0
