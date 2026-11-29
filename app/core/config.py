@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -46,14 +46,18 @@ class IndexingConfig:
     skip_cloud_placeholders: bool = True
     chunk_size_chars: int = 1600
     chunk_overlap_chars: int = 200
+    checkpoint_batch_size: int = 20
+    embed_batch_size: int = 32
+    sync_batch_size: int = 64
 
 
 @dataclass(frozen=True)
 class RetrievalConfig:
-    """Embedding and reranking model settings."""
+    """Embedding, vector storage precision, and reranking model settings."""
 
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
+    vector_dtype: Literal["float32", "float16"] = "float32"
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     use_reranker: bool = False
 
@@ -159,10 +163,14 @@ def load_config(
             skip_cloud_placeholders=bool(idx_raw.get("skip_cloud_placeholders", True)),
             chunk_size_chars=int(idx_raw.get("chunk_size_chars", 1600)),
             chunk_overlap_chars=int(idx_raw.get("chunk_overlap_chars", 200)),
+            checkpoint_batch_size=int(idx_raw.get("checkpoint_batch_size", 20)),
+            embed_batch_size=int(idx_raw.get("embed_batch_size", 32)),
+            sync_batch_size=int(idx_raw.get("sync_batch_size", 64)),
         ),
         retrieval=RetrievalConfig(
             embedding_model=str(ret_raw.get("embedding_model", "BAAI/bge-small-en-v1.5")),
             embedding_dim=int(ret_raw.get("embedding_dim", 384)),
+            vector_dtype="float16" if str(ret_raw.get("vector_dtype", "float32")).lower() == "float16" else "float32",
             reranker_model=str(ret_raw.get("reranker_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")),
             use_reranker=bool(ret_raw.get("use_reranker", False)),
         ),

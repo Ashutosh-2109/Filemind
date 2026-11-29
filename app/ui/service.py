@@ -23,6 +23,7 @@ from app.duplicate_detection.detector import (
 )
 from app.filesystem.local_ops import LocalFilesystemOps, OpenDocumentResult
 from app.filesystem.preview import DocumentPreview, parse_page_number, read_document_preview
+from app.indexing.profiler import FolderProfileReport, FolderProfiler
 from app.indexing.scanner import IncrementalIndexer, IndexingProgress
 from app.indexing.store import FileRecord, IndexStats, IndexStore
 from app.indexing.vector_sync import VectorIndexSynchronizer, VectorSyncReport
@@ -112,11 +113,13 @@ class WorkspaceService:
         self.embedder = SentenceTransformerEmbedder(
             cfg.retrieval.embedding_model,
             dimension=cfg.retrieval.embedding_dim,
+            batch_size=cfg.indexing.embed_batch_size,
         )
         self.vector_store = NumpyVectorStore(
             vec_dir,
             dimension=cfg.retrieval.embedding_dim,
             model_name=cfg.retrieval.embedding_model,
+            dtype=cfg.retrieval.vector_dtype,
         )
         self.reranker = CrossEncoderReranker(cfg.retrieval.reranker_model)
         self.llm_client = OllamaClient(cfg.llm)
@@ -161,7 +164,10 @@ class WorkspaceService:
             project_root=self.cfg.project_root,
         )
         self.indexer = IncrementalIndexer(
-            self.store, self.path_guard, config=self.cfg.indexing
+            self.store,
+            self.path_guard,
+            config=self.cfg.indexing,
+            checkpoint_batch_size=self.cfg.indexing.checkpoint_batch_size,
         )
         self.syncer = VectorIndexSynchronizer(
             self.store, self.vector_store, self.embedder
@@ -256,7 +262,9 @@ class WorkspaceService:
                         progress_callback=on_progress,
                         force_retry_failed=force_retry_failed,
                     )
-                    vec_rep: VectorSyncReport = self.syncer.sync()
+                    vec_rep: VectorSyncReport = self.syncer.sync(
+                        batch_size=self.cfg.indexing.sync_batch_size
+                    )
 
                 with self._job_lock:
                     self._job_snapshot.running = False
@@ -399,6 +407,12 @@ class WorkspaceService:
 
     def get_stats(self) -> IndexStats:
         return self.store.get_stats()
+
+    def profile_workspace(self) -> FolderProfileReport:
+        """Run a read-only stat inventory across approved roots before indexing."""
+        return FolderProfiler(self.path_guard, config=self.cfg.indexing).profile(
+            embedding_dim=self.cfg.retrieval.embedding_dim
+        )
 
     def get_failed_files(self) -> list[FileRecord]:
         return self.store.get_failed_files()

@@ -338,8 +338,25 @@ def _render_topics_tab(service: WorkspaceService) -> None:
 
 
 def _render_health_audit_tab(service: WorkspaceService) -> None:
-    st.subheader("Failed / Scanned Files & Security Audit Log")
+    st.subheader("Folder Profiler, Failed Files & Security Audit Log")
 
+    st.markdown("#### Dry-Run Folder Inventory Profiler (Read-Only)")
+    if st.button("Profile Approved Folders (No Content Reads)", disabled=not service.approved_roots):
+        st.session_state["profile_report"] = service.profile_workspace()
+    profile = st.session_state.get("profile_report")
+    if profile is not None:
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Total Files Seen", f"{profile.total_files_seen:,}")
+        m2.metric("Indexable Supported", f"{profile.supported_files:,}")
+        m3.metric("Skipped Unsupported", f"{profile.unsupported_files:,}")
+        m4.metric("Est. Vectors (float16)", f"~{profile.estimated_vectors_f16_mb} MB")
+        st.caption(
+            f"Oversized skipped: {profile.oversized_supported_files:,} | "
+            f"Cloud placeholders: {profile.cloud_placeholder_files:,} | "
+            f"Blocked dirs skipped: {profile.total_dirs_blocked:,}"
+        )
+
+    st.divider()
     failed = service.get_failed_files()
     st.markdown(f"#### Flagged Files ({len(failed)})")
     if failed:

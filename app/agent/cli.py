@@ -50,15 +50,22 @@ def build_orchestrator(
     )
 
     store = IndexStore(db_path)
-    indexer = IncrementalIndexer(store, path_guard, config=cfg.indexing)
+    indexer = IncrementalIndexer(
+        store,
+        path_guard,
+        config=cfg.indexing,
+        checkpoint_batch_size=cfg.indexing.checkpoint_batch_size,
+    )
     embedder = SentenceTransformerEmbedder(
         cfg.retrieval.embedding_model,
         dimension=cfg.retrieval.embedding_dim,
+        batch_size=cfg.indexing.embed_batch_size,
     )
     vector_store = NumpyVectorStore(
         vec_dir,
         dimension=cfg.retrieval.embedding_dim,
         model_name=cfg.retrieval.embedding_model,
+        dtype=cfg.retrieval.vector_dtype,
     )
     syncer = VectorIndexSynchronizer(store, vector_store, embedder)
     reranker = (
@@ -114,7 +121,7 @@ def main() -> None:
     if not args.skip_index:
         print("[Filemind] Running incremental index & vector sync...")
         idx_prog = indexer.index_all()
-        vec_rep = syncer.sync()
+        vec_rep = syncer.sync(batch_size=cfg.indexing.sync_batch_size)
         print(
             f"[Filemind] Indexed: {idx_prog.files_indexed}, Unchanged: {idx_prog.files_skipped_unchanged}, "
             f"Vectors added: {vec_rep.vectors_added}, Total vectors: {vec_rep.total_vectors}"

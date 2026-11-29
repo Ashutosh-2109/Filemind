@@ -122,3 +122,13 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 ## ADR-011: Isolated Git Repository & GitHub Remote
 - **Status**: **Approved** (2026-11-28).
 - **Decision**: Initialize an isolated `.git` inside `File System Agent/` (avoiding parent `C:\Users\Ashutosh Pandey\.git`), ignore `.venv/`, `data/`, and logs via `.gitignore`, and track work on `https://github.com/Ashutosh-2109/Filemind.git`.
+
+---
+
+## ADR-012: Milestone 7 Orchestration Evaluation — Keep Plain Python State Machine vs. LangGraph
+- **Status**: **Evaluated & Recorded** (2026-11-29).
+- **Context**: `ADR-006` committed to building M1–M4 in plain Python and re-evaluating LangGraph in M5/M7 once multi-step comparison, MCP dispatch, and topic organization were implemented.
+- **Findings Across M1–M6**:
+  - `AgentOrchestrator` (`app/agent/orchestrator.py`) covers hybrid search, deterministic ordinal coreference, PDF section lookup, multi-document comparison (`qwen2.5:7b`), MCP inspection, duplicate detection, virtual topic clustering, and multi-file approval-gated physical moves with transparent Python control flow and zero framework overhead.
+  - Host RAM remains constrained (15.31 GB total, ~2 GB free under desktop load alongside 4.7 GB `qwen2.5:7b` VRAM), making extra `langgraph` / `langchain-core` dependencies unnecessary for Filemind's interactive single-turn + pending-confirmation state machine.
+- **Decision**: **Keep plain-Python `AgentOrchestrator` for Filemind v1.0**. Revisit LangGraph only if a future milestone requires multi-day durable workflow checkpoints surviving process restarts or autonomous cyclical research sub-graphs.

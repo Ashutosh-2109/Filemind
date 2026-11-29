@@ -78,10 +78,10 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 ---
 
 ## Milestone 7: Scale Readiness (~400 GB) & Evaluation
-- [ ] Build read-only Folder Inventory Profiler (extension/size/cloud-placeholder audit)
-- [ ] Profile RAM/VRAM usage and tune chunk batching / `float16` vector storage if needed
-- [ ] Re-evaluate LangGraph vs. current Python orchestrator
-- [ ] Incrementally onboard user-approved folders after dry-run review
+- [x] Build read-only Folder Inventory Profiler (`app/indexing/profiler.py` + Streamlit Health tab integration)
+- [x] Wire scale config knobs (`vector_dtype: float16/float32`, `embed_batch_size`, `sync_batch_size`, `checkpoint_batch_size`) and verify 25k-vector `float16` benchmark
+- [x] Re-evaluate LangGraph vs. current Python orchestrator (`ADR-012`)
+- [ ] Incrementally onboard user-approved folders after dry-run review (awaiting explicit user folder selection)
 
 ---
 

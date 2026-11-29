@@ -59,3 +59,11 @@
   - Implemented `WorkspaceService` (`app/ui/service.py`) managing approved roots, `local_settings.yaml` persistence, background pause/resume indexing, watcher toggle, search, previews, duplicates, topic plans, and approvals.
   - Built 5-tab Streamlit UI (`app/ui/streamlit_app.py`) and verified via `LiveIndexWatcher` + `WorkspaceService` + Streamlit `AppTest` suite.
 - **Outcome**: Milestone 6 complete and verified. Ready for **Milestone 7 (Scale Profiling, LangGraph Evaluation & Controlled Rollout)** upon user approval.
+
+## 2026-11-29 — Session 8: Milestone 7 — Scale Profiler, `float16` Vector Tuning & LangGraph Evaluation
+- **Activities**:
+  - Implemented read-only `FolderProfiler` (`app/indexing/profiler.py`) using stat-only `os.scandir` with extension counts, oversized file warnings, cloud placeholder counts, blocked subtree reporting, heuristic vector footprint estimation, CLI (`python -m app.indexing.profiler`), and Streamlit UI integration.
+  - Added scale tuning knobs (`vector_dtype` `float32`/`float16`, `embed_batch_size`, `sync_batch_size`, `checkpoint_batch_size`) in `app/core/config.py`, `config/settings.example.yaml`, `app/agent/cli.py`, and `app/ui/service.py`.
+  - Evaluated LangGraph vs. the working plain-Python `AgentOrchestrator` in `ADR-012`, recommending keeping plain Python for v1.0 simplicity and minimal RAM footprint.
+  - Verified 25,000 x 384 `float16` blocked cosine search (<20 MB on disk, <1s search) and full regression suite (`tests/test_profiler_and_scale.py`).
+- **Outcome**: Milestone 7 readiness tooling complete; personal directories remain untouched pending explicit user folder selection or Milestone 8 (`PySide6` desktop UI).
