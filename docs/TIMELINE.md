@@ -75,3 +75,11 @@
   - Implemented modular PySide6 desktop app under `app/ui/desktop/` (`theme.py`, `workers.py`, `widgets.py`, `sidebar.py`, `tabs_discovery.py`, `tabs_maintenance.py`, `main_window.py`) and CLI launcher `app/ui/desktop_app.py`, reusing `WorkspaceService` cleanly.
   - Added `tests/test_desktop_ui.py` (offscreen Qt tests for indexing, search/preview, chat confirmation banners, duplicates, topics, dry-run profiler, and policy toggles) and recorded `ADR-013`.
 - **Outcome**: Milestone 8 Native Windows Desktop UI complete and verified.
+
+## 2026-12-02 — Session 10: Phase 2 Audit (M1) & FastAPI Backend Migration (M2)
+- **Activities**:
+  - Audited entire codebase, docs, live `data/filemind.db` (`103,461` chunks — revealing 96.4% CSV/JS/HTML chunk flood, 4 `~$` lockfile failures, 15 `needs_ocr` scanned PDFs, hardcoded `limit=5` chat search, and chunk-pool starvation), and ran 8-case semantic retrieval benchmark.
+  - Obtained explicit user decisions approving **FastAPI**, **React** frontend (M4), `rapidocr-onnxruntime` fallback OCR (M7), noise filters (M3), `.md`/`.docx`/`.txt`/`.pdf` document combination, and always-boot Read-Only posture (`ADR-014`, `ADR-015`, `ADR-016`).
+  - Implemented `app/core/logging_config.py`, `WriteScopes` + `ApprovalGate` enhancements (`app/core/approval.py`), `audit_operation` support in `MCPConnectedSession` (with recursive single-leaf `BaseExceptionGroup` unwrapping), and thread-safe `FileMindRuntime` (`app/services/runtime.py`).
+  - Built modular FastAPI backend (`app/api/main.py`, `schemas.py`, `mappers.py`, `routes/*`, `run.py`), verified all routes via `tests/test_fastapi_backend.py`, and cleanly removed `app/ui/streamlit_app.py` and the `streamlit` package.
+- **Outcome**: Phase 2 Milestone 1 (Audit) and Milestone 2 (FastAPI Backend Migration) complete and verified. Ready for **Milestone 3 (Search & Indexing Improvements)**.

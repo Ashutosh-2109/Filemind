@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Milestone 8 Complete & Verified — Native Windows **PySide6** Desktop UI + Streamlit UI, read-only `FolderProfiler`, `float16` scale tuning, RTX 5050 CUDA BGE embeddings, Ollama `qwen2.5:7b` (`Q4_K_M`), MCP STDIO integration, and full security gating.
+> **Project Status:** Phase 2 Milestone 2 Complete & Verified — **FastAPI** backend (`app/api/`, `app/services/runtime.py`) migrated and separated from UI (Streamlit removed), with boot-enforced Read-Only safety, granular write scopes, SSE indexing stream, exact duplicate endpoint, and topic combination API. Next: **Milestone 3 (Search & Indexing Improvements)** followed by **Milestone 4 (React Dashboard UI)**.
 
 Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -98,16 +98,17 @@ Copy [config/settings.example.yaml](config/settings.example.yaml) to `config/loc
 .\.venv\Scripts\python.exe -m app.indexing.profiler --root "C:\path\to\folder"
 ```
 
-### Running the Native Windows Desktop UI (Milestone 8 — PySide6)
+### Running the FastAPI Backend Server (Milestone 2)
+
+```powershell
+.\.venv\Scripts\python.exe -m app.api.run --host 127.0.0.1 --port 8000
+# Interactive Swagger OpenAPI Docs: http://127.0.0.1:8000/docs
+```
+
+### Running the PySide6 Desktop UI (Legacy M8 Shell Pending M4 React Migration)
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.ui.desktop_app
-```
-
-### Running the Streamlit Web UI (Milestone 6)
-
-```powershell
-.\.venv\Scripts\python.exe -m streamlit run app/ui/streamlit_app.py
 ```
 
 ### Running the Interactive CLI (Milestone 4)

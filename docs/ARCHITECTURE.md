@@ -1,17 +1,24 @@
-# Architecture — Filemind
+# Architecture — FileMind
 
-> **Status:** Milestone 0 Architecture Baseline. Core embedding model (`BAAI/bge-small-en-v1.5`), Python version upgrade, and GitHub repo (`Ashutosh-2109/Filemind.git`) approved; remaining stack items pending final user sign-off before Milestone 1 implementation.
+> **Status:** Phase 2 Milestone 2 Active — **FastAPI** (`app/api/`, `app/services/runtime.py`) serves as the separated backend API (Streamlit removed), preserving MCP STDIO, SQLite WAL + FTS5, `NumpyVectorStore`, `AgentOrchestrator`, and Ollama integration. React dashboard migration follows in Milestone 4 (`ADR-014`).
 
 ---
 
-## 1. Architectural Pattern: Hybrid MCP + Custom Python Engine
+## 1. Architectural Pattern: FastAPI Backend + Hybrid MCP & Python Engine
 
-Filemind deliberately splits filesystem responsibilities across two complementary layers so neither safety nor bulk performance is compromised:
+FileMind separates client UI concerns from local AI/filesystem execution using FastAPI over HTTP/SSE, while splitting filesystem access cleanly across MCP and Python I/O:
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
-│                              User Interface                                │
-│            Streamlit MVP (M6)  ──►  PySide6 Windows App (M8)               │
+│                           Frontend Client Layer                            │
+│    React Dashboard (Planned M4) / Legacy PySide6 Desktop Shell (M8)        │
+└───────────────────────────────────┬────────────────────────────────────────┘
+                                    │ HTTP JSON + SSE (/api/*)
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│                     FastAPI Backend & Runtime Layer                        │
+│  • app/api/main.py & routes/* (Pydantic v2 contracts, OpenAPI /docs)       │
+│  • FileMindRuntime (app/services/runtime.py) + Dedicated Indexing Worker   │
 └───────────────────────────────────┬────────────────────────────────────────┘
                                     │
                                     ▼
@@ -19,7 +26,7 @@ Filemind deliberately splits filesystem responsibilities across two complementar
 │                        Agent Orchestration Layer                           │
 │  • Conversation State & Result Pointers (#1..#N)                           │
 │  • Intent / Tool Router + Local LLM (Ollama)                               │
-│  • Approval Gate (blocks mutating/destructive operations until confirmed)  │
+│  • Approval Gate (boot read-only + granular WriteScopes + confirmation)    │
 └──────────────┬─────────────────────────────────────────┬───────────────────┘
                │ Interactive / Agent FS Actions          │ Search, Analysis & Sync
                ▼                                         ▼

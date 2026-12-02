@@ -135,37 +135,43 @@ class FilesystemMCPClient:
     async def session(self) -> AsyncIterator["MCPConnectedSession"]:
         """Start the MCP server over STDIO, initialize, and inspect available tools."""
         server_params = self.build_server_parameters()
-        async with stdio_client(server_params) as (read_stream, write_stream):
-            async with ClientSession(read_stream, write_stream) as client_session:
-                await client_session.initialize()
-                listed = await client_session.list_tools()
+        try:
+            async with stdio_client(server_params) as (read_stream, write_stream):
+                async with ClientSession(read_stream, write_stream) as client_session:
+                    await client_session.initialize()
+                    listed = await client_session.list_tools()
 
-                discovered: dict[str, MCPToolInfo] = {}
-                for tool in listed.tools:
-                    annotations = getattr(tool, "annotations", None)
-                    read_only_hint = bool(
-                        getattr(annotations, "read_only_hint", None)
-                        if getattr(annotations, "read_only_hint", None) is not None
-                        else getattr(annotations, "readOnlyHint", False)
-                    )
-                    destructive_hint = bool(
-                        getattr(annotations, "destructive_hint", None)
-                        if getattr(annotations, "destructive_hint", None) is not None
-                        else getattr(annotations, "destructiveHint", False)
-                    )
-                    schema = getattr(tool, "input_schema", None)
-                    if schema is None:
-                        schema = getattr(tool, "inputSchema", {})
-                    discovered[tool.name] = MCPToolInfo(
-                        name=tool.name,
-                        title=getattr(tool, "title", None),
-                        description=getattr(tool, "description", "") or "",
-                        read_only_hint=read_only_hint,
-                        destructive_hint=destructive_hint,
-                        input_schema=dict(schema or {}),
-                    )
-                self._discovered_tools = discovered
-                yield MCPConnectedSession(self, client_session, discovered)
+                    discovered: dict[str, MCPToolInfo] = {}
+                    for tool in listed.tools:
+                        annotations = getattr(tool, "annotations", None)
+                        read_only_hint = bool(
+                            getattr(annotations, "read_only_hint", None)
+                            if getattr(annotations, "read_only_hint", None) is not None
+                            else getattr(annotations, "readOnlyHint", False)
+                        )
+                        destructive_hint = bool(
+                            getattr(annotations, "destructive_hint", None)
+                            if getattr(annotations, "destructive_hint", None) is not None
+                            else getattr(annotations, "destructiveHint", False)
+                        )
+                        schema = getattr(tool, "input_schema", None)
+                        if schema is None:
+                            schema = getattr(tool, "inputSchema", {})
+                        discovered[tool.name] = MCPToolInfo(
+                            name=tool.name,
+                            title=getattr(tool, "title", None),
+                            description=getattr(tool, "description", "") or "",
+                            read_only_hint=read_only_hint,
+                            destructive_hint=destructive_hint,
+                            input_schema=dict(schema or {}),
+                        )
+                    self._discovered_tools = discovered
+                    yield MCPConnectedSession(self, client_session, discovered)
+        except BaseExceptionGroup as eg:
+            leaf: BaseException = eg
+            while isinstance(leaf, BaseExceptionGroup) and len(leaf.exceptions) == 1:
+                leaf = leaf.exceptions[0]
+            raise leaf from None
 
 
 class MCPConnectedSession:
@@ -267,6 +273,7 @@ class MCPConnectedSession:
         arguments: dict[str, Any] | None = None,
         *,
         reason: str = "",
+        audit_operation: str | None = None,
     ) -> str:
         """Invoke an MCP tool only after allowlist, PathGuard, and ApprovalGate checks."""
         args = dict(arguments or {})
@@ -290,7 +297,7 @@ class MCPConnectedSession:
             src = str(validated_args.get("source") or validated_args.get("path") or "")
             dst = validated_args.get("destination")
             action = PendingAction(
-                operation=f"mcp:{tool_name}",
+                operation=audit_operation or f"mcp:{tool_name}",
                 source_path=src,
                 destination_path=str(dst) if dst is not None else None,
                 reason=reason,
@@ -391,12 +398,18 @@ class MCPConnectedSession:
         return await self.call_tool("create_directory", {"path": str(path)}, reason=reason)
 
     async def move_file(
-        self, source: str | Path, destination: str | Path, *, reason: str = ""
+        self,
+        source: str | Path,
+        destination: str | Path,
+        *,
+        reason: str = "",
+        audit_operation: str | None = None,
     ) -> str:
         return await self.call_tool(
             "move_file",
             {"source": str(source), "destination": str(destination)},
             reason=reason,
+            audit_operation=audit_operation,
         )
 
     async def copy_file(

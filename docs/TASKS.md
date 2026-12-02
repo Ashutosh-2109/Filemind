@@ -88,3 +88,38 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 ## Milestone 8: Native Desktop UI (PySide6) — Complete
 - [x] Design PySide6 desktop shell (`app/ui/desktop/`), worker thread signals (`BackgroundTaskRunner` + `_CallbackBridge`), native folder picker, confirmation banners, system tray, and preview pane
 - [x] Migrate UI layer cleanly while reusing `WorkspaceService` (`app/ui/desktop_app.py`) and verify offscreen GUI tests (`tests/test_desktop_ui.py`)
+
+---
+
+# Phase 2 Roadmap (FileMind FastAPI + React Redesign)
+
+## Phase 2 Milestone 1: Existing System Audit
+- [x] Audit docs, codebase, MCP client, extractors, indexing, retrieval limits, and permissions
+- [x] Run controlled 8-case semantic benchmark (`Precision@K`, `Recall@K`, `MRR`, `nDCG@10`) and diagnose 5-file limit root causes
+- [x] Obtain user approval on OCR (`rapidocr-onnxruntime`), `React` frontend, noise exclusions, combined output formats, and boot Read-Only policy
+
+## Phase 2 Milestone 2: FastAPI Backend Migration
+- [x] Implement logging (`app/core/logging_config.py`), granular `WriteScopes` (`app/core/approval.py`), and `FileMindRuntime` (`app/services/runtime.py`)
+- [x] Implement FastAPI application, Pydantic v2 schemas, SSE indexing stream, and route modules (`app/api/`)
+- [x] Preserve MCP STDIO (`rename_file` vs `move_file`), SQLite WAL/FTS5, `NumpyVectorStore`, and `AgentOrchestrator` async flow
+- [x] Remove Streamlit UI (`app/ui/streamlit_app.py`) and uninstall `streamlit` dependency after validation (`tests/test_fastapi_backend.py`)
+
+## Phase 2 Milestone 3: Search & Indexing Improvements
+- [ ] Fix 5-file retrieval cap, chunk-pool over-fetch for `group_by_file`, relevance floor, rerank calibration, and configurable pagination
+- [ ] Apply `~$` lockfile, `.next`/`dist`/`build`, and `>2 MB` CSV/HTML noise filters
+- [ ] Implement periodic vector checkpoint saves, rich stage/elapsed/percentage progress logs, and process-isolated per-file extraction timeout
+
+## Phase 2 Milestone 4: React Dashboard & UI/UX
+- [ ] Build 4-option React dashboard (`Chat`, `Exact Duplicate Detection`, `Topic Organization`, `Health Audit`) + Settings/Indexing drawer connected to FastAPI
+
+## Phase 2 Milestone 5: Exact Duplicates & Topic Combination
+- [ ] Polish strict SHA-256 duplicate UI (`mtime`, paths, sizes) and interactive user-selected combined document workflow (`.md`, `.docx`, `.txt`, `.pdf`)
+
+## Phase 2 Milestone 6: Health Audit & Permissions
+- [ ] Expand `/api/health/audit` with drift checks (`missing`, `modified`, `unindexed`) and `psutil` + CUDA VRAM telemetry
+
+## Phase 2 Milestone 7: OCR Integration (`rapidocr-onnxruntime`)
+- [ ] Install `rapidocr-onnxruntime` and wire timeout-bounded fallback OCR into extraction for scanned PDFs
+
+## Phase 2 Milestone 8: Complete Verification & Final Report
+- [ ] Execute full API contract matrix, React button/E2E tests, timeout tests, resource benchmarks, and sync docs

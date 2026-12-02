@@ -1,4 +1,4 @@
-"""Tests for Milestone 6: LiveIndexWatcher (watchdog), WorkspaceService, and Streamlit UI smoke check."""
+"""Tests for LiveIndexWatcher (watchdog) and WorkspaceService runtime integration."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Sequence
 
 import numpy as np
 import pytest
-from streamlit.testing.v1 import AppTest
 
 from app.core.config import FilemindConfig, IndexingConfig, RetrievalConfig, SecurityConfig, StorageConfig
 from app.core.path_guard import PathGuard
@@ -103,8 +102,11 @@ def test_live_watchdog_syncs_create_modify_delete_and_ignores_temp_lockfiles(
 
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
+            st_now = store.get_stats()
             if (
-                store.get_stats().indexed_files == 2
+                st_now.indexed_files == 2
+                and st_now.pending_embeddings == 0
+                and vs.count == 2
                 and len(FTSKeywordSearcher(store).search("realtime")) == 1
                 and len(FTSKeywordSearcher(store).search("FTS5")) == 1
                 and FTSKeywordSearcher(store).search("Old temporary") == []
@@ -125,9 +127,7 @@ def test_live_watchdog_syncs_create_modify_delete_and_ignores_temp_lockfiles(
         assert watcher.is_running is False
 
 
-def test_workspace_service_background_indexing_and_streamlit_apptest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_workspace_service_background_indexing_and_runtime_api(tmp_path: Path) -> None:
     corpus = tmp_path / "workspace_docs"
     corpus.mkdir()
     (corpus / "rag.md").write_text("RAG architecture uses hybrid retrieval.", encoding="utf-8")
@@ -169,13 +169,5 @@ def test_workspace_service_background_indexing_and_streamlit_apptest(
 
         chat_resp = service.chat("Find the document where I studied RAG architecture.")
         assert chat_resp.results[0].filename == "rag.md"
-
-        # Smoke-test Streamlit AppTest against our service without mutating real data/
-        import app.ui.streamlit_app as ui_mod
-
-        monkeypatch.setattr(ui_mod, "get_workspace_service", lambda: service)
-        at = AppTest.from_file(str(Path(ui_mod.__file__).resolve()))
-        at.run(timeout=15)
-        assert not at.exception
     finally:
         service.shutdown()

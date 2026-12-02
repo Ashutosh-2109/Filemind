@@ -143,3 +143,28 @@ This log captures confirmed decisions, recommended architectural proposals, eval
   - **HTML-Escaped Chat & Safe Previews**: Escapes all document snippets/messages (`html.escape`) before `QTextBrowser.setHtml` and routes file previews/opens/deletions through `WorkspaceService` (`PathGuard` + `ApprovalGate`).
   - **System Tray & Native Dialogs**: Uses `QFileDialog.getExistingDirectory`, native confirmation `QMessageBox` prompts, dark Fusion palette + QSS (`theme.py`), and `QSystemTrayIcon` when available.
   - **Headless Verification**: Verified via `QT_QPA_PLATFORM=offscreen` in `tests/test_desktop_ui.py` alongside the full regression suite.
+
+---
+
+## ADR-014: Phase 2 Backend & Frontend Architecture (FastAPI + React)
+- **Status**: **Approved & Partially Implemented** (2026-12-02: FastAPI backend implemented in M2; React frontend queued for M4).
+- **Context**: Existing UI shells coupled `WorkspaceService`, ML model loading, and SQLite access inside UI processes (`streamlit_app.py` / `desktop/`), lacked HTTP contracts, and persisted `read_only: false` on disk.
+- **Decisions**:
+  1. **FastAPI Backend (`app/api/`, `app/services/runtime.py`)**: Migrate orchestration and services cleanly behind typed Pydantic v2 endpoints (`/api/health`, `/api/indexing/*` + SSE, `/api/search`, `/api/chat`, `/api/duplicates/exact`, `/api/topics/*`, `/api/permissions/*`, `/api/fs/operation`). Remove Streamlit completely (`streamlit` uninstalled).
+  2. **Frontend Target (`React`)**: User explicitly approved replacing Streamlit and refactoring the frontend to **React** (4 primary dashboard options: Chat, Exact Duplicate Detection, Topic Organization, Health Audit) starting in Milestone 4, backed by FastAPI HTTP/SSE and `node v24.14.1` / `npm 11.11.0`.
+  3. **Boot Read-Only & Scoped Permissions**: `FileMindRuntime` always boots with `read_only=True` and empty `WriteScopes`, requiring explicit per-session Write Mode activation and operation-level scopes (`allow_create_dir`, `allow_copy`, `allow_move`, `allow_rename`, `allow_delete`, `allow_combine`).
+
+---
+
+## ADR-015: Fallback OCR Engine (`rapidocr-onnxruntime`)
+- **Status**: **Approved by User for Milestone 7** (2026-12-02).
+- **Decision**: Use **`rapidocr-onnxruntime`** (PP-OCRv4 ONNX models) strictly as a fallback when normal PDF text extraction yields zero text (`needs_ocr`).
+- **Rationale**: Reuses `.venv`'s verified `onnxruntime 1.32.0` (avoiding external `tesseract.exe` setup or unsigned heavy `paddlepaddle` binaries), uses ~150–300 MB CPU RAM, and consumes **0 MB GPU VRAM**, preserving full RTX 5050 headroom for `qwen2.5:7b` + BGE.
+
+---
+
+## ADR-016: Indexing Noise Exclusions & Topic Document Combination Policy
+- **Status**: **Approved by User** (2026-12-02; indexing filter implementation queued for M3, full combiner UI in M4/M5).
+- **Decisions**:
+  1. Exclude Office temp lockfiles (`~$*`), build-output folders (`.next`, `dist`, `build`, `.turbo`, `coverage`), and oversized (`>2 MB`) raw CSV/HTML data dumps by default (configurable) to prevent dataset/bundle chunk flooding (observed at 96.4% of chunks in live `Fall sem 3` audit).
+  2. Keep Topic Discovery strictly separate from document combination: support user-selected combination into `.md`, `.docx`, `.txt`, and `.pdf` (via `PyMuPDF`) only after destination preview and explicit confirmation, leaving source files untouched.

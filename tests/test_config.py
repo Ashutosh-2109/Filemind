@@ -8,7 +8,8 @@ from app.core.config import load_config
 
 
 def test_loads_settings_example_with_safe_defaults() -> None:
-    cfg = load_config()
+    example_cfg = Path(__file__).resolve().parents[1] / "config" / "settings.example.yaml"
+    cfg = load_config(example_cfg)
     assert cfg.project_name == "Filemind"
     assert cfg.approved_roots == ()
     assert cfg.security.read_only is True
