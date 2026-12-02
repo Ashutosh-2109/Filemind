@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Phase 2 Milestone 3 Complete & Verified — FastAPI backend (`app/api/`, `app/services/runtime.py`), configurable `>5`-document over-fetch retrieval (`min_semantic_score=0.46`, offline-first `BAAI/bge-small-en-v1.5`), noise exclusions (`~$`, `.next`/`dist`/`build`, `>2 MB` CSV/HTML), periodic `.npy` vector checkpoints, live percentage progress/logs, and process-isolated per-file extraction timeouts. Next: **Milestone 4 (React Dashboard UI)**.
+> **Project Status:** Phase 2 Complete & Verified (Milestones 1–8) — **FastAPI** backend (`app/api/`, `app/services/runtime.py`) + **4-Module React Dashboard** (`frontend/`, served at `/` from `frontend/dist/`) with configurable `>5`-document over-fetch retrieval (`min_semantic_score=0.46`, offline-first `BAAI/bge-small-en-v1.5`), noise exclusions (`~$`, `.next`/`dist`/`build`, `>2 MB` CSV/HTML), periodic `.npy` checkpoints, spawned per-file timeouts, **Exact Duplicate Detection** (SHA-256), non-destructive **Topic Organization** + confirmed `.md`/`.docx`/`.txt`/`.pdf` combiner, extended **Health Audit** (disk drift + SQLite/FTS5 checks + `psutil`/CUDA telemetry), and **RapidOCR** CPU fallback OCR for scanned PDFs.
 
 Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -46,7 +46,10 @@ File System Agent/                 # Workspace root (Filemind)
 │   ├── agent/                     # Orchestrator, conversation memory, approval gate, Ollama client
 │   ├── services/                  # FastAPI-facing runtime controller (`FileMindRuntime`)
 │   ├── api/                       # FastAPI REST + SSE routers, Pydantic v2 schemas, OpenAPI app
-│   └── ui/                        # Legacy M8 PySide6 desktop shell (Streamlit removed; React UI in M4)
+│   └── ui/                        # Legacy v1.0 PySide6 desktop shell
+├── frontend/                      # React + TypeScript + Vite 4-module UI + Settings/Indexing drawer
+│   ├── src/                       # Chat, Exact Duplicate Detection, Topic Organization, Health Audit
+│   └── dist/                      # Gitignored Vite bundle served cleanly by FastAPI at `/`
 ├── data/                          # Gitignored runtime state (SQLite DB, .npy vectors, logs)
 ├── config/                        # Default exclusion rules, size caps, user root configs
 ├── tests/                         # Unit, security, and integration tests
@@ -100,14 +103,22 @@ Copy [config/settings.example.yaml](config/settings.example.yaml) to `config/loc
 .\.venv\Scripts\python.exe -m app.indexing.profiler --root "C:\path\to\folder"
 ```
 
-### Running the FastAPI Backend Server (Milestone 2)
+### Running the FileMind FastAPI + React Web App
 
 ```powershell
+# 1. Build the React frontend once (or after frontend changes)
+Push-Location frontend; npm install; npm run build; Pop-Location
+
+# 2. Launch FastAPI backend + React UI on a single local port
 .\.venv\Scripts\python.exe -m app.api.run --host 127.0.0.1 --port 8000
-# Interactive Swagger OpenAPI Docs: http://127.0.0.1:8000/docs
+# Dashboard UI:      http://127.0.0.1:8000/
+# Interactive API:   http://127.0.0.1:8000/docs
+
+# Optional frontend hot-reload dev mode (proxies /api -> 127.0.0.1:8000):
+Push-Location frontend; npm run dev; Pop-Location
 ```
 
-### Running the PySide6 Desktop UI (Legacy M8 Shell Pending M4 React Migration)
+### Running the PySide6 Desktop UI (Legacy v1.0 Shell)
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.ui.desktop_app
@@ -126,7 +137,11 @@ Copy [config/settings.example.yaml](config/settings.example.yaml) to `config/loc
 ### Running Tests
 
 ```powershell
+# Backend, retrieval, security, MCP, OCR, and API integration tests
 .\.venv\Scripts\python.exe -m pytest -v
+
+# React UI component & workflow tests + production TypeScript build
+Push-Location frontend; npm test; npm run build; Pop-Location
 ```
 
 Tests run strictly against isolated temporary sandboxes (`.pytest_cache/tmp`) and the synthetic corpus in `tests/fixtures/sample_corpus/` without touching personal directories.

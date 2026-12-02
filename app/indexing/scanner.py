@@ -63,8 +63,12 @@ class IncrementalIndexer:
     ) -> None:
         self.store = store
         self.path_guard = path_guard
-        self.extractors = extractors or ExtractorRegistry()
         self.config = config or IndexingConfig()
+        self.extractors = extractors or ExtractorRegistry(
+            enable_ocr=self.config.enable_ocr_fallback,
+            ocr_dpi=self.config.ocr_dpi,
+            ocr_max_pages=self.config.ocr_max_pages,
+        )
         self.chunker = chunker or SectionAwareChunker(
             chunk_size_chars=self.config.chunk_size_chars,
             chunk_overlap_chars=self.config.chunk_overlap_chars,

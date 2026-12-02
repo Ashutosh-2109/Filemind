@@ -54,6 +54,9 @@ class IndexingConfig:
     sync_batch_size: int = 64
     vector_save_interval_batches: int = 16
     per_file_timeout_seconds: float = 30.0
+    enable_ocr_fallback: bool = True
+    ocr_dpi: int = 150
+    ocr_max_pages: int = 40
 
 
 @dataclass(frozen=True)
@@ -184,6 +187,9 @@ def load_config(
             sync_batch_size=int(idx_raw.get("sync_batch_size", 64)),
             vector_save_interval_batches=int(idx_raw.get("vector_save_interval_batches", 16)),
             per_file_timeout_seconds=float(idx_raw.get("per_file_timeout_seconds", 30.0)),
+            enable_ocr_fallback=bool(idx_raw.get("enable_ocr_fallback", True)),
+            ocr_dpi=int(idx_raw.get("ocr_dpi", 150)),
+            ocr_max_pages=int(idx_raw.get("ocr_max_pages", 40)),
         ),
         retrieval=RetrievalConfig(
             embedding_model=str(ret_raw.get("embedding_model", "BAAI/bge-small-en-v1.5")),

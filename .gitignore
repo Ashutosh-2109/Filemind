@@ -30,8 +30,9 @@ config/local_*.yaml
 config/local_*.json
 .env
 
-# Node / local MCP server package
+# Node / local MCP server & compiled frontend bundle
 node_modules/
+frontend/dist/
 
 # OS & editor files
 .DS_Store

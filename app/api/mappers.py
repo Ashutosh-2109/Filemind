@@ -63,6 +63,7 @@ def to_job_state_out(state: IndexJobState, stats: IndexStats) -> IndexJobStateOu
         files_failed=state.files_failed,
         files_needs_ocr=state.files_needs_ocr,
         files_timed_out=state.files_timed_out,
+        files_skipped_limit_or_cloud=state.files_skipped_limit_or_cloud,
         current_path=state.current_path,
         vectors_added=state.vectors_added,
         vectors_removed=state.vectors_removed,

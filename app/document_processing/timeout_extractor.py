@@ -18,9 +18,20 @@ class ExtractionTimeoutError(TimeoutError):
 def _extraction_worker_main(
     conn: Connection,
     handler_override: Callable[[Path], ExtractedDocument] | None = None,
+    enable_ocr: bool = True,
+    ocr_dpi: int = 150,
+    ocr_max_pages: int = 40,
 ) -> None:
     """Long-lived spawned worker loop extracting one file per IPC message."""
-    registry = ExtractorRegistry() if handler_override is None else None
+    registry = (
+        ExtractorRegistry(
+            enable_ocr=enable_ocr,
+            ocr_dpi=ocr_dpi,
+            ocr_max_pages=ocr_max_pages,
+        )
+        if handler_override is None
+        else None
+    )
     try:
         conn.send(("ready", None))
     except (EOFError, OSError):
@@ -82,7 +93,13 @@ class IsolatedExtractorSession:
         parent_conn, child_conn = self._ctx.Pipe(duplex=True)
         proc = self._ctx.Process(
             target=_extraction_worker_main,
-            args=(child_conn, self._worker_fn),
+            args=(
+                child_conn,
+                self._worker_fn,
+                self.extractors.enable_ocr,
+                self.extractors.ocr_dpi,
+                self.extractors.ocr_max_pages,
+            ),
             daemon=True,
         )
         proc.start()

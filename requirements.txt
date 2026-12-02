@@ -24,10 +24,12 @@ sentence-transformers>=3.3.0
 numpy>=1.26.0
 scikit-learn>=1.5.0
 
-# --- Milestone 6 & Milestone 2 Migration: Live Watcher & FastAPI Backend ---
+# --- Milestone 6 & Phase 2 Additions: Live Watcher, FastAPI Backend, Telemetry & OCR ---
 watchdog>=4.0.0
 fastapi>=0.115.0
 uvicorn>=0.32.0
+psutil>=5.9.0
+rapidocr-onnxruntime>=1.4.0
 
-# --- Milestone 8: Native Windows Desktop UI ---
+# --- Milestone 8: Native Windows Desktop UI (Legacy Shell) ---
 PySide6>=6.8.0

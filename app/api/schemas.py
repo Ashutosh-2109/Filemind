@@ -95,6 +95,31 @@ class FlaggedFileOut(BaseModel):
     error_message: str | None = None
 
 
+class ResourceTelemetryOut(BaseModel):
+    cpu_percent: float | None = None
+    ram_used_mb: float | None = None
+    ram_total_mb: float | None = None
+    ram_percent: float | None = None
+    process_rss_mb: float | None = None
+    gpu_available: bool = False
+    gpu_name: str | None = None
+    vram_allocated_mb: float | None = None
+    vram_reserved_mb: float | None = None
+    vram_total_mb: float | None = None
+    sqlite_db_bytes: int = 0
+    vector_store_bytes: int = 0
+    total_index_storage_bytes: int = 0
+
+
+class DriftAuditOut(BaseModel):
+    missing_files: list[str] = Field(default_factory=list)
+    changed_files: list[str] = Field(default_factory=list)
+    unindexed_files: list[str] = Field(default_factory=list)
+    unsupported_files: list[str] = Field(default_factory=list)
+    sqlite_integrity_ok: bool = True
+    fts_integrity_ok: bool = True
+
+
 class HealthAuditResponse(BaseModel):
     stats: IndexStatsOut
     vector_count: int
@@ -102,6 +127,8 @@ class HealthAuditResponse(BaseModel):
     vector_chunk_parity_ok: bool
     flagged_files: list[FlaggedFileOut]
     recent_audit: list[AuditEntryOut]
+    resources: ResourceTelemetryOut | None = None
+    drift: DriftAuditOut | None = None
 
 
 class ExtensionStatsOut(BaseModel):
@@ -151,6 +178,7 @@ class IndexJobStateOut(BaseModel):
     files_failed: int
     files_needs_ocr: int
     files_timed_out: int
+    files_skipped_limit_or_cloud: int = 0
     current_path: str | None = None
     vectors_added: int
     vectors_removed: int
@@ -158,6 +186,20 @@ class IndexJobStateOut(BaseModel):
     last_error: str | None = None
     recent_logs: list[str]
     stats: IndexStatsOut
+
+
+class IndexingSettingsOut(BaseModel):
+    per_file_timeout_seconds: float
+    max_data_blob_mb: int
+    max_file_size_mb: int
+    vector_dtype: str
+    default_top_k: int
+    min_semantic_score: float
+
+
+class IndexingSettingsUpdateRequest(BaseModel):
+    per_file_timeout_seconds: float | None = Field(default=None, ge=0.0, le=600.0)
+    max_data_blob_mb: int | None = Field(default=None, ge=0, le=100)
 
 
 class WatcherToggleRequest(BaseModel):

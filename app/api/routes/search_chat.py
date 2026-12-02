@@ -90,6 +90,12 @@ async def chat_confirm(
     return to_chat_response(resp)
 
 
+@router.post("/chat/reset")
+async def reset_chat(runtime: FileMindRuntime = Depends(get_runtime)) -> dict[str, str]:
+    await anyio.to_thread.run_sync(runtime.reset_chat)
+    return {"status": "ok"}
+
+
 @router.get("/files/preview", response_model=FilePreviewOut)
 async def preview_file(
     path: str = Query(min_length=1),

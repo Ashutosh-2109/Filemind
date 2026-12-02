@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import logging
 from pathlib import Path
 import threading
@@ -16,6 +16,7 @@ import yaml
 
 from app.agent.llm_client import OllamaClient
 from app.agent.orchestrator import AgentOrchestrator, AgentResponse
+from app.agent.state import ConversationState
 from app.core.approval import (
     ApprovalDecision,
     ApprovalDeniedError,
@@ -24,13 +25,14 @@ from app.core.approval import (
     WriteScopes,
 )
 from app.core.audit_log import AuditEntry, AuditLogger
-from app.core.config import FilemindConfig, load_config
+from app.core.config import FilemindConfig, IndexingConfig, load_config
 from app.core.logging_config import configure_logging
 from app.core.path_guard import PathGuard, PathSecurityError
 from app.duplicate_detection.detector import ExactDuplicateReport, find_exact_duplicates
 from app.filesystem.local_ops import LocalFilesystemOps, OpenDocumentResult
 from app.filesystem.preview import DocumentPreview, parse_page_number, read_document_preview
 from app.indexing.profiler import FolderProfileReport, FolderProfiler
+from app.indexing.health_audit import FullHealthAudit, run_health_audit
 from app.indexing.scanner import IncrementalIndexer, IndexingProgress
 from app.indexing.store import FileRecord, IndexStats, IndexStore
 from app.indexing.vector_sync import VectorIndexSynchronizer, VectorSyncReport
@@ -63,6 +65,7 @@ class IndexJobState:
     files_failed: int = 0
     files_needs_ocr: int = 0
     files_timed_out: int = 0
+    files_skipped_limit_or_cloud: int = 0
     current_path: str | None = None
     vectors_added: int = 0
     vectors_removed: int = 0
@@ -280,6 +283,34 @@ class FileMindRuntime:
             self._append_log(f"Updated approved roots ({len(self.path_guard.approved_roots)} folder(s)).")
             return self.path_guard.approved_roots
 
+    def update_indexing_config(
+        self,
+        *,
+        per_file_timeout_seconds: float | None = None,
+        max_data_blob_mb: int | None = None,
+    ) -> IndexingConfig:
+        """Update configurable runtime indexing limits without restarting the server."""
+        with self.index_lock:
+            cur = self.cfg.indexing
+            new_timeout = (
+                cur.per_file_timeout_seconds
+                if per_file_timeout_seconds is None
+                else max(0.0, float(per_file_timeout_seconds))
+            )
+            new_blob_mb = cur.max_data_blob_mb if max_data_blob_mb is None else max(0, int(max_data_blob_mb))
+            new_idx = replace(
+                cur,
+                per_file_timeout_seconds=new_timeout,
+                max_data_blob_mb=new_blob_mb,
+            )
+            self.cfg = replace(self.cfg, indexing=new_idx)
+            self.indexer.config = new_idx
+            self._append_log(
+                f"Updated indexing settings (per_file_timeout={new_idx.per_file_timeout_seconds}s, "
+                f"max_data_blob_mb={new_idx.max_data_blob_mb} MB)."
+            )
+            return new_idx
+
     def set_permissions(
         self,
         *,
@@ -365,6 +396,7 @@ class FileMindRuntime:
                     self._job_state.files_failed = prog.files_failed
                     self._job_state.files_needs_ocr = prog.files_needs_ocr
                     self._job_state.files_timed_out = prog.files_timed_out
+                    self._job_state.files_skipped_limit_or_cloud = prog.files_skipped_limit_or_cloud
                     self._job_state.current_path = prog.current_path
                     self._state_cv.notify_all()
                 msg = prog.last_event_message
@@ -411,6 +443,7 @@ class FileMindRuntime:
                     self._job_state.files_failed = prog.files_failed
                     self._job_state.files_needs_ocr = prog.files_needs_ocr
                     self._job_state.files_timed_out = prog.files_timed_out
+                    self._job_state.files_skipped_limit_or_cloud = prog.files_skipped_limit_or_cloud
                     self._job_state.current_path = prog.current_path
                     self._job_state.vectors_added = vec_rep.vectors_added
                     self._job_state.vectors_removed = vec_rep.vectors_removed
@@ -506,6 +539,11 @@ class FileMindRuntime:
         with self.index_lock:
             return await self.orchestrator.handle_message(user_text)
 
+    def reset_chat(self) -> None:
+        """Clear conversational follow-up state without touching files or index."""
+        with self.index_lock:
+            self.orchestrator.state = ConversationState()
+
     async def confirm_chat_action_async(self, *, approve: bool) -> AgentResponse:
         """Confirm or cancel pending chat mutation and reconcile index state."""
         keyword = "confirm" if approve else "cancel"
@@ -529,6 +567,7 @@ class FileMindRuntime:
             target,
             section_label=section_label,
             max_chars=max_chars,
+            extractors=self.indexer.extractors,
         )
 
     def open_document(
@@ -640,7 +679,10 @@ class FileMindRuntime:
                 self._write_combined_output(validated_dst, output_format, title, sections)
                 self.approval_gate.record_execution(action, decision, succeeded=True)
                 self.indexer.sync_paths([validated_dst], notes="combined_document_created")
-                self.syncer.sync(batch_size=self.cfg.indexing.sync_batch_size)
+                self.syncer.sync(
+                    batch_size=self.cfg.indexing.sync_batch_size,
+                    save_every_batches=self.cfg.indexing.vector_save_interval_batches,
+                )
                 return {
                     "destination_path": str(validated_dst),
                     "output_format": output_format,
@@ -673,14 +715,15 @@ class FileMindRuntime:
             return
 
         if output_format == "docx":
+            import re
             import docx
 
             doc = docx.Document()
-            doc.add_heading(title, level=1)
+            doc.add_heading(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", title), level=1)
             for fname, body in sections:
-                doc.add_heading(fname, level=2)
+                doc.add_heading(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", fname), level=2)
                 for para in body.split("\n\n"):
-                    cleaned = para.strip()
+                    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", para).strip()
                     if cleaned:
                         doc.add_paragraph(cleaned)
             doc.save(str(dest))
@@ -805,6 +848,18 @@ class FileMindRuntime:
 
     def get_audit_entries(self, limit: int = 50) -> list[AuditEntry]:
         return self.audit_logger.list_recent(limit=limit)
+
+    def get_health_audit(self, *, include_drift: bool = True) -> FullHealthAudit:
+        """Compute non-destructive index parity, disk drift, and host telemetry."""
+        with self.index_lock:
+            return run_health_audit(
+                self.store,
+                self.vector_store,
+                self.path_guard,
+                self.indexer.extractors,
+                self.cfg,
+                include_drift=include_drift,
+            )
 
     def shutdown(self) -> None:
         self._pause_event.set()

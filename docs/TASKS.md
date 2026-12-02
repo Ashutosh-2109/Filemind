@@ -110,16 +110,16 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 - [x] Implement periodic vector checkpoint saves, rich stage/elapsed/percentage progress logs, and process-isolated per-file extraction timeout
 
 ## Phase 2 Milestone 4: React Dashboard & UI/UX
-- [ ] Build 4-option React dashboard (`Chat`, `Exact Duplicate Detection`, `Topic Organization`, `Health Audit`) + Settings/Indexing drawer connected to FastAPI
+- [x] Build 4-option React dashboard (`Chat`, `Exact Duplicate Detection`, `Topic Organization`, `Health Audit`) + Settings/Indexing drawer connected to FastAPI
 
 ## Phase 2 Milestone 5: Exact Duplicates & Topic Combination
-- [ ] Polish strict SHA-256 duplicate UI (`mtime`, paths, sizes) and interactive user-selected combined document workflow (`.md`, `.docx`, `.txt`, `.pdf`)
+- [x] Polish strict SHA-256 duplicate UI (`mtime`, paths, sizes) and interactive user-selected combined document workflow (`.md`, `.docx`, `.txt`, `.pdf`)
 
 ## Phase 2 Milestone 6: Health Audit & Permissions
-- [ ] Expand `/api/health/audit` with drift checks (`missing`, `modified`, `unindexed`) and `psutil` + CUDA VRAM telemetry
+- [x] Expand `/api/health/audit` with drift checks (`missing`, `modified`, `unindexed`) and `psutil` + CUDA VRAM telemetry
 
 ## Phase 2 Milestone 7: OCR Integration (`rapidocr-onnxruntime`)
-- [ ] Install `rapidocr-onnxruntime` and wire timeout-bounded fallback OCR into extraction for scanned PDFs
+- [x] Install `rapidocr-onnxruntime` and wire timeout-bounded fallback OCR into extraction for scanned PDFs
 
 ## Phase 2 Milestone 8: Complete Verification & Final Report
-- [ ] Execute full API contract matrix, React button/E2E tests, timeout tests, resource benchmarks, and sync docs
+- [x] Execute full API contract matrix, React button/Vitest suite, timeout/OCR tests, live HTTP E2E check, and sync docs

@@ -9,13 +9,17 @@ from app.api.dependencies import get_runtime
 from app.api.mappers import to_audit_out, to_scopes_out, to_stats_out
 from app.api.schemas import (
     AuditListResponse,
+    DriftAuditOut,
     FlaggedFileOut,
     FsOperationRequest,
     FsOperationResponse,
     HealthAuditResponse,
     HealthResponse,
+    IndexingSettingsOut,
+    IndexingSettingsUpdateRequest,
     PermissionsModeRequest,
     PermissionsResponse,
+    ResourceTelemetryOut,
     RootAddRequest,
     RootRemoveRequest,
     RootsResponse,
@@ -46,14 +50,12 @@ async def health_check(runtime: FileMindRuntime = Depends(get_runtime)) -> Healt
 @router.get("/health/audit", response_model=HealthAuditResponse)
 async def health_audit(
     limit: int = Query(default=50, ge=1, le=200),
+    include_drift: bool = Query(default=True),
     runtime: FileMindRuntime = Depends(get_runtime),
 ) -> HealthAuditResponse:
-    stats = runtime.get_stats()
-    with runtime.store.connect() as conn:
-        fts_count = int(conn.execute("SELECT COUNT(*) FROM chunks_fts;").fetchone()[0])
-
-    expected_embedded = max(0, stats.total_chunks - stats.pending_embeddings)
-    vec_count = runtime.vector_store.count
+    audit = await anyio.to_thread.run_sync(
+        lambda: runtime.get_health_audit(include_drift=include_drift)
+    )
     flagged = [
         FlaggedFileOut(
             file_id=f.id,
@@ -64,15 +66,44 @@ async def health_audit(
             retry_count=f.retry_count,
             error_message=f.error_message,
         )
-        for f in runtime.get_failed_files()
+        for f in audit.flagged_files
     ]
+    r = audit.resources
+    d = audit.drift
     return HealthAuditResponse(
-        stats=to_stats_out(stats),
-        vector_count=vec_count,
-        fts_chunk_parity_ok=(fts_count == stats.total_chunks),
-        vector_chunk_parity_ok=(vec_count == expected_embedded),
+        stats=to_stats_out(audit.stats),
+        vector_count=audit.vector_count,
+        fts_chunk_parity_ok=audit.fts_chunk_parity_ok,
+        vector_chunk_parity_ok=audit.vector_chunk_parity_ok,
         flagged_files=flagged,
         recent_audit=[to_audit_out(e) for e in runtime.get_audit_entries(limit=limit)],
+        resources=ResourceTelemetryOut(
+            cpu_percent=r.cpu_percent,
+            ram_used_mb=r.ram_used_mb,
+            ram_total_mb=r.ram_total_mb,
+            ram_percent=r.ram_percent,
+            process_rss_mb=r.process_rss_mb,
+            gpu_available=r.gpu_available,
+            gpu_name=r.gpu_name,
+            vram_allocated_mb=r.vram_allocated_mb,
+            vram_reserved_mb=r.vram_reserved_mb,
+            vram_total_mb=r.vram_total_mb,
+            sqlite_db_bytes=r.sqlite_db_bytes,
+            vector_store_bytes=r.vector_store_bytes,
+            total_index_storage_bytes=r.total_index_storage_bytes,
+        ),
+        drift=(
+            DriftAuditOut(
+                missing_files=d.missing_files,
+                changed_files=d.changed_files,
+                unindexed_files=d.unindexed_files,
+                unsupported_files=d.unsupported_files,
+                sqlite_integrity_ok=d.sqlite_integrity_ok,
+                fts_integrity_ok=d.fts_integrity_ok,
+            )
+            if d is not None
+            else None
+        ),
     )
 
 
@@ -110,6 +141,41 @@ async def remove_root(
         lambda: runtime.configure_roots(updated, persist=persist)
     )
     return RootsResponse(approved_roots=[str(r) for r in roots])
+
+
+@router.get("/config/indexing", response_model=IndexingSettingsOut)
+async def get_indexing_settings(
+    runtime: FileMindRuntime = Depends(get_runtime),
+) -> IndexingSettingsOut:
+    return IndexingSettingsOut(
+        per_file_timeout_seconds=runtime.cfg.indexing.per_file_timeout_seconds,
+        max_data_blob_mb=runtime.cfg.indexing.max_data_blob_mb,
+        max_file_size_mb=runtime.cfg.indexing.max_file_size_mb,
+        vector_dtype=runtime.cfg.retrieval.vector_dtype,
+        default_top_k=runtime.cfg.retrieval.default_top_k,
+        min_semantic_score=runtime.cfg.retrieval.min_semantic_score,
+    )
+
+
+@router.post("/config/indexing", response_model=IndexingSettingsOut)
+async def update_indexing_settings(
+    req: IndexingSettingsUpdateRequest,
+    runtime: FileMindRuntime = Depends(get_runtime),
+) -> IndexingSettingsOut:
+    idx = await anyio.to_thread.run_sync(
+        lambda: runtime.update_indexing_config(
+            per_file_timeout_seconds=req.per_file_timeout_seconds,
+            max_data_blob_mb=req.max_data_blob_mb,
+        )
+    )
+    return IndexingSettingsOut(
+        per_file_timeout_seconds=idx.per_file_timeout_seconds,
+        max_data_blob_mb=idx.max_data_blob_mb,
+        max_file_size_mb=idx.max_file_size_mb,
+        vector_dtype=runtime.cfg.retrieval.vector_dtype,
+        default_top_k=runtime.cfg.retrieval.default_top_k,
+        min_semantic_score=runtime.cfg.retrieval.min_semantic_score,
+    )
 
 
 @router.get("/permissions", response_model=PermissionsResponse)

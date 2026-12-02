@@ -241,6 +241,15 @@ class IndexStore:
             assert row is not None
             return int(row["id"])
 
+    def get_root_id(self, root_path: Path) -> int | None:
+        """Look up an existing approved root ID without creating a new row."""
+        canonical = str(root_path.resolve())
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM approved_roots WHERE path = ?;", (canonical,)
+            ).fetchone()
+            return int(row["id"]) if row is not None else None
+
     def get_file_by_norm_path(self, norm_path: str) -> FileRecord | None:
         with self.connect() as conn:
             row = conn.execute(

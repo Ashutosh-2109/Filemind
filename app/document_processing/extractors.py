@@ -16,6 +16,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from app.document_processing.models import ExtractedDocument, ExtractedSegment
+from app.document_processing.ocr import ocr_pdf_page, page_has_visual_content
 
 
 class ExtractionError(RuntimeError):
@@ -89,7 +90,13 @@ def _extract_text_file(path: Path) -> ExtractedDocument:
     return ExtractedDocument(segments=[ExtractedSegment(text=normalized, section_label=None)])
 
 
-def _extract_pdf(path: Path) -> ExtractedDocument:
+def _extract_pdf(
+    path: Path,
+    *,
+    enable_ocr: bool = True,
+    ocr_dpi: int = 150,
+    ocr_max_pages: int = 40,
+) -> ExtractedDocument:
     doc = pymupdf.open(path)
     try:
         if doc.needs_pass:
@@ -97,18 +104,34 @@ def _extract_pdf(path: Path) -> ExtractedDocument:
 
         page_count = len(doc)
         segments: list[ExtractedSegment] = []
+        ocr_used_pages = 0
         for idx, page in enumerate(doc, start=1):
             text = _normalize_whitespace(page.get_text("text"))
             if text:
                 segments.append(ExtractedSegment(text=text, section_label=f"Page {idx}"))
+                continue
+
+            if enable_ocr and ocr_used_pages < ocr_max_pages and page_has_visual_content(page):
+                ocr_raw = ocr_pdf_page(page, dpi=ocr_dpi)
+                ocr_text = _normalize_whitespace(ocr_raw)
+                ocr_used_pages += 1
+                if ocr_text:
+                    segments.append(
+                        ExtractedSegment(text=ocr_text, section_label=f"Page {idx} (OCR)")
+                    )
 
         if page_count > 0 and not segments:
             return ExtractedDocument(
                 segments=[],
                 status="needs_ocr",
-                warning="No extractable text found; PDF may be scanned or image-only.",
+                warning="No extractable text found; PDF may be scanned or blank.",
             )
-        return ExtractedDocument(segments=segments, status="ok")
+        warning = (
+            f"RapidOCR fallback extracted text on {ocr_used_pages} scanned page(s)."
+            if ocr_used_pages > 0 and segments
+            else None
+        )
+        return ExtractedDocument(segments=segments, status="ok", warning=warning)
     finally:
         doc.close()
 
@@ -235,11 +258,25 @@ ExtractorFn = Callable[[Path], ExtractedDocument]
 class ExtractorRegistry:
     """Maps file extensions to safe, local document extractors."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        enable_ocr: bool = True,
+        ocr_dpi: int = 150,
+        ocr_max_pages: int = 40,
+    ) -> None:
+        self.enable_ocr = enable_ocr
+        self.ocr_dpi = ocr_dpi
+        self.ocr_max_pages = ocr_max_pages
         self._handlers: dict[str, ExtractorFn] = {
             ext: _extract_text_file for ext in TEXT_CODE_EXTENSIONS
         }
-        self._handlers[".pdf"] = _extract_pdf
+        self._handlers[".pdf"] = lambda p: _extract_pdf(
+            p,
+            enable_ocr=self.enable_ocr,
+            ocr_dpi=self.ocr_dpi,
+            ocr_max_pages=self.ocr_max_pages,
+        )
         self._handlers[".docx"] = _extract_docx
         self._handlers[".pptx"] = _extract_pptx
         self._handlers[".xlsx"] = _extract_xlsx

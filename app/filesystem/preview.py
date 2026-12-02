@@ -10,6 +10,7 @@ import pymupdf
 
 from app.core.path_guard import PathGuard
 from app.document_processing.extractors import ExtractionError, ExtractorRegistry
+from app.document_processing.ocr import ocr_pdf_page, page_has_visual_content
 
 
 @dataclass(frozen=True)
@@ -24,10 +25,10 @@ class DocumentPreview:
 
 
 def parse_page_number(section_label: str | None) -> int | None:
-    """Extract 1-based page number from labels like 'Page 3'."""
+    """Extract 1-based page number from labels like 'Page 3' or 'Page 3 (OCR)'."""
     if not section_label:
         return None
-    match = re.match(r"^page\s+(\d+)$", section_label.strip(), flags=re.IGNORECASE)
+    match = re.match(r"^page\s+(\d+)(?:\s*\(ocr\))?$", section_label.strip(), flags=re.IGNORECASE)
     return int(match.group(1)) if match else None
 
 
@@ -54,12 +55,17 @@ def read_document_preview(
         doc = pymupdf.open(validated)
         try:
             if 1 <= page_num <= len(doc):
-                raw_text = doc[page_num - 1].get_text("text").strip()
+                page_obj = doc[page_num - 1]
+                raw_text = page_obj.get_text("text").strip()
+                used_ocr = False
+                if not raw_text and registry.enable_ocr and page_has_visual_content(page_obj):
+                    raw_text = ocr_pdf_page(page_obj, dpi=registry.ocr_dpi)
+                    used_ocr = bool(raw_text)
                 truncated = len(raw_text) > max_chars
                 return DocumentPreview(
                     path=validated,
                     filename=validated.name,
-                    section_label=f"Page {page_num}",
+                    section_label=f"Page {page_num} (OCR)" if used_ocr else f"Page {page_num}",
                     content=raw_text[:max_chars].rstrip() if truncated else raw_text,
                     truncated=truncated,
                 )
