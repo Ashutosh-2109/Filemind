@@ -263,7 +263,8 @@ class WorkspaceService:
                         force_retry_failed=force_retry_failed,
                     )
                     vec_rep: VectorSyncReport = self.syncer.sync(
-                        batch_size=self.cfg.indexing.sync_batch_size
+                        batch_size=self.cfg.indexing.sync_batch_size,
+                        save_every_batches=self.cfg.indexing.vector_save_interval_batches,
                     )
 
                 with self._job_lock:

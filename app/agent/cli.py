@@ -79,6 +79,8 @@ def build_orchestrator(
         vector_store,
         embedder,
         reranker=reranker,
+        min_semantic_score=cfg.retrieval.min_semantic_score,
+        min_rerank_score=cfg.retrieval.min_rerank_score,
     )
     llm_client = OllamaClient(cfg.llm)
 
@@ -90,6 +92,8 @@ def build_orchestrator(
         local_ops=local_ops,
         mcp_client=mcp_client,
         llm_client=llm_client,
+        default_search_limit=cfg.retrieval.default_top_k,
+        max_search_limit=cfg.retrieval.max_top_k,
     )
     return orchestrator, indexer, syncer
 
@@ -121,7 +125,10 @@ def main() -> None:
     if not args.skip_index:
         print("[Filemind] Running incremental index & vector sync...")
         idx_prog = indexer.index_all()
-        vec_rep = syncer.sync(batch_size=cfg.indexing.sync_batch_size)
+        vec_rep = syncer.sync(
+            batch_size=cfg.indexing.sync_batch_size,
+            save_every_batches=cfg.indexing.vector_save_interval_batches,
+        )
         print(
             f"[Filemind] Indexed: {idx_prog.files_indexed}, Unchanged: {idx_prog.files_skipped_unchanged}, "
             f"Vectors added: {vec_rep.vectors_added}, Total vectors: {vec_rep.total_vectors}"

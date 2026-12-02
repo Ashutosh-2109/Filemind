@@ -47,6 +47,7 @@ class IndexStatsOut(BaseModel):
     indexed_files: int
     needs_ocr_files: int
     failed_files: int
+    timed_out_files: int = 0
     skipped_files: int
     deleted_files: int
     total_chunks: int
@@ -141,6 +142,8 @@ class IndexJobStateOut(BaseModel):
     elapsed_seconds: float
     files_total: int
     files_scanned: int
+    files_remaining: int = 0
+    progress_pct: float = 0.0
     files_indexed: int
     files_skipped_unchanged: int
     files_moved: int
@@ -172,6 +175,7 @@ class SearchRequest(BaseModel):
     use_reranker: bool = False
     limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
+    min_score: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
 class SearchHitOut(BaseModel):

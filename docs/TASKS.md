@@ -105,9 +105,9 @@ Status Key: `[ ]` Pending | `[/]` In Progress | `[x]` Completed | `[!]` Blocked 
 - [x] Remove Streamlit UI (`app/ui/streamlit_app.py`) and uninstall `streamlit` dependency after validation (`tests/test_fastapi_backend.py`)
 
 ## Phase 2 Milestone 3: Search & Indexing Improvements
-- [ ] Fix 5-file retrieval cap, chunk-pool over-fetch for `group_by_file`, relevance floor, rerank calibration, and configurable pagination
-- [ ] Apply `~$` lockfile, `.next`/`dist`/`build`, and `>2 MB` CSV/HTML noise filters
-- [ ] Implement periodic vector checkpoint saves, rich stage/elapsed/percentage progress logs, and process-isolated per-file extraction timeout
+- [x] Fix 5-file retrieval cap, chunk-pool over-fetch for `group_by_file`, relevance floor, rerank calibration, and configurable pagination
+- [x] Apply `~$` lockfile, `.next`/`dist`/`build`, and `>2 MB` CSV/HTML noise filters
+- [x] Implement periodic vector checkpoint saves, rich stage/elapsed/percentage progress logs, and process-isolated per-file extraction timeout
 
 ## Phase 2 Milestone 4: React Dashboard & UI/UX
 - [ ] Build 4-option React dashboard (`Chat`, `Exact Duplicate Detection`, `Topic Organization`, `Health Audit`) + Settings/Indexing drawer connected to FastAPI

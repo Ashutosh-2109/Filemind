@@ -1,6 +1,6 @@
 # Filemind — Personal AI Knowledge Management & File Discovery Agent
 
-> **Project Status:** Phase 2 Milestone 2 Complete & Verified — **FastAPI** backend (`app/api/`, `app/services/runtime.py`) migrated and separated from UI (Streamlit removed), with boot-enforced Read-Only safety, granular write scopes, SSE indexing stream, exact duplicate endpoint, and topic combination API. Next: **Milestone 3 (Search & Indexing Improvements)** followed by **Milestone 4 (React Dashboard UI)**.
+> **Project Status:** Phase 2 Milestone 3 Complete & Verified — FastAPI backend (`app/api/`, `app/services/runtime.py`), configurable `>5`-document over-fetch retrieval (`min_semantic_score=0.46`, offline-first `BAAI/bge-small-en-v1.5`), noise exclusions (`~$`, `.next`/`dist`/`build`, `>2 MB` CSV/HTML), periodic `.npy` vector checkpoints, live percentage progress/logs, and process-isolated per-file extraction timeouts. Next: **Milestone 4 (React Dashboard UI)**.
 
 Filemind is a **local-first** AI-powered file discovery and knowledge management agent designed for Windows, built to search, understand, deduplicate, and organize a large personal file collection (~400 GB) **without uploading documents to external cloud services**.
 
@@ -35,16 +35,18 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed component diagrams
 ```text
 File System Agent/                 # Workspace root (Filemind)
 ├── app/
-│   ├── core/                      # Shared config, PathGuard security, AuditLogger
+│   ├── core/                      # Shared config, PathGuard, AuditLogger, WriteScopes, noise filters
 │   ├── mcp/                       # STDIO MCP client & tool policy filter
-│   ├── filesystem/                # Safe local copy, Recycle Bin delete, OS open
-│   ├── document_processing/       # Format extractors (PDF, DOCX, PPTX, XLSX, text) & chunker
-│   ├── indexing/                  # Incremental scanner, SHA-256, checkpoints, watchdog
+│   ├── filesystem/                # Safe local copy, Recycle Bin delete, OS open, previews
+│   ├── document_processing/       # Extractors (PDF, DOCX, PPTX, XLSX, text), chunker, spawn timeout worker
+│   ├── indexing/                  # Incremental scanner, SHA-256, checkpoints, watchdog, profiler
 │   ├── retrieval/                 # SQLite FTS5, NumpyVectorStore (no FAISS), RRF fusion, reranker
-│   ├── duplicate_detection/       # Exact hash groups & semantic similarity matching
-│   ├── topic_organization/        # Clustering (HDBSCAN/KMeans) & virtual collections
+│   ├── duplicate_detection/       # Exact SHA-256 hash groups & semantic similarity matching
+│   ├── topic_organization/        # Clustering (HDBSCAN/KMeans), virtual topics & doc combiner
 │   ├── agent/                     # Orchestrator, conversation memory, approval gate, Ollama client
-│   └── ui/                        # Streamlit MVP (M6) -> PySide6 desktop UI (M8)
+│   ├── services/                  # FastAPI-facing runtime controller (`FileMindRuntime`)
+│   ├── api/                       # FastAPI REST + SSE routers, Pydantic v2 schemas, OpenAPI app
+│   └── ui/                        # Legacy M8 PySide6 desktop shell (Streamlit removed; React UI in M4)
 ├── data/                          # Gitignored runtime state (SQLite DB, .npy vectors, logs)
 ├── config/                        # Default exclusion rules, size caps, user root configs
 ├── tests/                         # Unit, security, and integration tests

@@ -164,7 +164,16 @@ This log captures confirmed decisions, recommended architectural proposals, eval
 ---
 
 ## ADR-016: Indexing Noise Exclusions & Topic Document Combination Policy
-- **Status**: **Approved by User** (2026-12-02; indexing filter implementation queued for M3, full combiner UI in M4/M5).
+- **Status**: **Approved by User & Implemented (Noise Filters in M3; Combiner Backend in M2, UI in M4/M5)** (2026-12-02).
 - **Decisions**:
-  1. Exclude Office temp lockfiles (`~$*`), build-output folders (`.next`, `dist`, `build`, `.turbo`, `coverage`), and oversized (`>2 MB`) raw CSV/HTML data dumps by default (configurable) to prevent dataset/bundle chunk flooding (observed at 96.4% of chunks in live `Fall sem 3` audit).
+  1. Exclude Office temp lockfiles (`~$*`, `.~lock.*`, `.tmp`/`.crdownload`/`.part`/`.swp`/`.swo`), build-output folders (`.next`, `dist`, `build`, `.turbo`, `coverage`), and oversized (`>2 MB`) raw CSV/TSV/HTML data dumps by default (configurable via `app/core/exclusions.py` and `IndexingConfig`) to prevent dataset/bundle chunk flooding (observed at 96.4% of chunks in live `Fall sem 3` audit).
   2. Keep Topic Discovery strictly separate from document combination: support user-selected combination into `.md`, `.docx`, `.txt`, and `.pdf` (via `PyMuPDF`) only after destination preview and explicit confirmation, leaving source files untouched.
+
+---
+
+## ADR-017: Retrieval Calibration, Offline Model Cache & Process-Isolated Timeouts (M3)
+- **Status**: **Implemented & Verified in Milestone 3** (2026-12-02).
+- **Decisions**:
+  1. **Semantic Threshold & Rerank Calibration**: Set `min_semantic_score = 0.46` (`BAAI/bge-small-en-v1.5` cosine floor) to reject zero-relevant false positives (`Case 6`: `7 -> 0` FPs across keyword, semantic, hybrid, and hybrid+rerank) while preserving `1.000` R@10 on relevant queries. Leave `min_rerank_score = null` by default because empirical probing showed `ms-marco-MiniLM-L-6-v2` outputs negative logits (`-8.4` to `-11.3`) on genuine dense-semantic paraphrases; let the dense floor filter noise and let the CrossEncoder reorder clean candidates (`hybrid+rerank` `MRR=1.000`, `nDCG@10=0.935`).
+  2. **Over-Fetch Grouping & Limit Removal**: Use iterative candidate-pool expansion in `HybridRetriever` when `group_by_file=True` and raise `AgentOrchestrator` search defaults (`5 -> 20`, max `100`, preview slice `3 -> 8`) so a single multi-chunk textbook no longer crowds out other matching documents (`Case 8` `limit=10`: `5 -> 10` files, `R@10 = 1.000`).
+  3. **Offline-First Embeddings & Spawn Ready Handshake**: Load local HF snapshots with `local_files_only=True` before network fallback (`119.8 ms` warm load vs `35.9 s` cold hub timeout stall), and require a `"ready"` IPC handshake in `IsolatedExtractorSession` (`multiprocessing.get_context("spawn")`) so worker startup/import overhead on Windows does not eat into per-file extraction timeout budgets (`per_file_timeout_seconds`).

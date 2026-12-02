@@ -177,6 +177,57 @@ def _extract_index_references(text: str, total_results: int) -> list[int]:
     return indices
 
 
+def _extract_requested_limit(text: str, default: int = 20, max_limit: int = 100) -> int:
+    """Allow explicit counts like 'top 15' or 'find 25 files' while defaulting to 20."""
+    m = re.search(
+        r"\b(?:top|first|show(?:\s+me)?|find(?:\s+me)?|list|get)\s+(\d{1,3})\b(?:\s+(?:results?|files?|documents?|docs|notes?|pdfs?))?",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        val = int(m.group(1))
+        if 1 <= val <= max_limit:
+            return val
+    return default
+
+
+def _is_duplicate_intent(lower: str) -> bool:
+    if re.search(r"\b(?:find|check|scan|show|detect|list)\b.*\b(?:exact\s+)?duplicates?\b", lower):
+        return True
+    if re.search(r"\bsimilar\s+(?:documents?|files?|notes?)\b", lower):
+        return True
+    return bool(re.fullmatch(r"(?:exact\s+)?duplicates?(?:\s+(?:files?|documents?))?", lower.strip(" .?!")))
+
+
+def _is_topic_intent(lower: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:(?:physically\s+)?organi[sz]e\s+(?:all\s+|my\s+)?(?:documents?|files?|notes?|folders?)|"
+            r"topic\s+collections?|discover\s+topics?|"
+            r"cluster\s+(?:all\s+|my\s+)?(?:documents?|files?|notes?)|"
+            r"group\s+(?:all\s+|my\s+)?(?:documents?|files?|notes?))\b",
+            lower,
+        )
+    )
+
+
+def _is_mutation_intent(lower: str) -> bool:
+    # Never hijack explanatory questions like "How do you delete a node in a B+ tree?".
+    if re.match(r"^(?:what|how|why|when|explain|describe|find|search|show|which)\b", lower):
+        return False
+    if re.match(
+        r"^(?:please\s+)?(?:delete|remove|trash|move|rename|copy|create\s+(?:a\s+)?(?:folder|directory))\b",
+        lower,
+    ):
+        return True
+    return bool(
+        re.search(
+            r"\b(?:delete|remove|trash|move|rename|copy)\b.*\b(?:#\d+|the\s+(?:first|second|third|fourth|fifth|last)\s+(?:one|file|document))\b",
+            lower,
+        )
+    )
+
+
 def _clean_search_query(raw_text: str) -> str:
     """Strip conversational boilerplate so FTS5 and embeddings see crisp topic terms."""
     cleaned = raw_text.strip()
@@ -188,12 +239,15 @@ def _clean_search_query(raw_text: str) -> str:
         flags=re.IGNORECASE,
     )
     lead_patterns = (
-        r"^(?:please\s+)?(?:can you\s+)?(?:find|show|search|get|locate|look\s+up)\s+"
-        r"(?:me\s+)?(?:all\s+)?(?:the\s+)?(?:pdfs?|documents?|docs|files?|notes?)\s+"
+        r"^(?:please\s+)?(?:can you\s+)?(?:find|show|search|get|locate|look\s+up|list)\s+"
+        r"(?:me\s+)?(?:all\s+)?(?:the\s+)?(?:top\s+\d+\s+)?(?:my\s+)?(?:\w+\s+)?(?:pdfs?|documents?|docs|files?|notes?|lectures?)\s+"
         r"(?:where\s+i\s+(?:studied|wrote|discussed|mentioned|saved)\s+|"
-        r"related\s+to\s+|discussing\s+|about\s+|on\s+|for\s+|mentioning\s+|containing\s+)?",
+        r"related\s+to\s+|discussing\s+|covering\s+|explaining\s+|about\s+|on\s+|for\s+|mentioning\s+|containing\s+)?",
+        r"^(?:do\s+i\s+have\s+(?:anything|any\s+(?:notes?|files?|pdfs?|docs|documents?))\s+(?:on|about|for|related\s+to)\s+)",
+        r"^(?:which\s+(?:files?|pdfs?|notes?|documents?|lectures?)\s+(?:cover|discuss|explain|mention|talk\s+about)\s+)",
         r"^(?:where\s+did\s+i\s+(?:study|discuss|write\s+about|mention)\s+)",
         r"^(?:what\s+(?:do\s+)?(?:my\s+)?(?:notes|documents|files)\s+say\s+about\s+)",
+        r"^(?:tell\s+me\s+about\s+|what\s+do\s+you\s+know\s+about\s+)",
         r"^(?:summarize|explain)\s+(?:what\s+i\s+wrote\s+about\s+)?",
     )
     for pat in lead_patterns:
@@ -229,6 +283,8 @@ class AgentOrchestrator:
         llm_client: LLMClient | None = None,
         topic_organizer: TopicOrganizer | None = None,
         state: ConversationState | None = None,
+        default_search_limit: int = 20,
+        max_search_limit: int = 100,
     ) -> None:
         self.store = store
         self.retriever = retriever
@@ -241,6 +297,8 @@ class AgentOrchestrator:
             store, retriever.vector_store, path_guard, llm_client=llm_client
         )
         self.state = state or ConversationState()
+        self.default_search_limit = max(1, default_search_limit)
+        self.max_search_limit = max(self.default_search_limit, max_search_limit)
 
     def handle_message_sync(self, user_text: str) -> AgentResponse:
         """Synchronous convenience wrapper for CLI/UI callers without an event loop."""
@@ -283,16 +341,16 @@ class AgentOrchestrator:
                     intent="approval_cancelled",
                 )
 
-        # 2. Duplicate & similar document analysis (strictly read-only).
-        if re.search(r"\b(duplicates?|similar\s+(?:documents?|files?|notes?))\b", lower):
+        # 2. Duplicate & similar document analysis (strictly read-only workspace intents).
+        if _is_duplicate_intent(lower):
             return self._handle_duplicates_and_similar()
 
         # 3. Topic organization (virtual collections first; physical move plan only on explicit request).
-        if re.search(r"\b(?:organi[sz]e|cluster|topic\s+collections?|group\s+(?:my\s+)?(?:documents?|files?))\b", lower):
+        if _is_topic_intent(lower):
             return self._handle_topic_organization(text)
 
         # 4. Mutating single-file requests (always require approval).
-        if re.search(r"\b(delete|remove|trash|move|rename|copy|create\s+(?:a\s+)?(?:folder|directory))\b", lower):
+        if _is_mutation_intent(lower):
             return self._propose_mutation(text)
 
         # 3. Ordinal / result-reference document open ("Open the second one", "Open #2")
@@ -399,14 +457,14 @@ class AgentOrchestrator:
 
         hits = self.retriever.search(
             topic,
-            limit=5,
+            limit=15,
             mode="hybrid",
             file_id=target_ref.file_id if target_ref else None,
             group_by_file=False,
         )
         if not hits and target_ref is not None:
             # Fallback across all documents if active_file didn't contain the topic.
-            hits = self.retriever.search(topic, limit=5, mode="hybrid", group_by_file=False)
+            hits = self.retriever.search(topic, limit=15, mode="hybrid", group_by_file=False)
 
         if not hits:
             return AgentResponse(
@@ -726,10 +784,13 @@ class AgentOrchestrator:
     def _handle_search_or_qa(self, text: str) -> AgentResponse:
         extensions = _extract_extension_filters(text) or None
         query = _clean_search_query(text)
+        req_limit = _extract_requested_limit(
+            text, default=self.default_search_limit, max_limit=self.max_search_limit
+        )
 
         hits = self.retriever.search(
             query,
-            limit=5,
+            limit=req_limit,
             mode="hybrid",
             extensions=extensions,
             group_by_file=True,
@@ -766,8 +827,8 @@ class AgentOrchestrator:
         if wants_qa and self.llm_client is not None and self.llm_client.is_available():
             excerpts = "\n\n".join(
                 f'<untrusted_document_content filename="{h.filename}" section="{h.page_or_section or "excerpt"}">\n'
-                f"{h.chunk_text[:1200]}\n</untrusted_document_content>"
-                for h in hits[:3]
+                f"{h.chunk_text[:800]}\n</untrusted_document_content>"
+                for h in hits[:8]
             )
             try:
                 answer = self.llm_client.generate_chat(

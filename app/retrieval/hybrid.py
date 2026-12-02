@@ -2,13 +2,75 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import re
 from typing import Literal, Sequence
 
 from app.indexing.store import ChunkDetails, IndexStore
 from app.retrieval.embeddings import Reranker, TextEmbedder
 from app.retrieval.keyword import FTSKeywordSearcher, KeywordSearchResult
 from app.retrieval.vector_store import VectorStore
+
+_LEXICAL_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "get",
+        "have",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "these",
+        "this",
+        "those",
+        "to",
+        "was",
+        "were",
+        "what",
+        "where",
+        "which",
+        "why",
+        "with",
+        "would",
+        "you",
+        "file",
+        "files",
+        "document",
+        "documents",
+        "doc",
+        "docs",
+        "note",
+        "notes",
+        "find",
+        "show",
+        "search",
+        "about",
+        "studied",
+        "study",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +104,12 @@ def _make_excerpt(text: str, max_chars: int = 260) -> str:
     return compact[: max_chars - 3].rstrip() + "..."
 
 
+def _strip_stopwords(raw_query: str) -> str:
+    tokens = re.findall(r"[^\W_]+", raw_query, flags=re.UNICODE)
+    content = [t for t in tokens if t.casefold() not in _LEXICAL_STOPWORDS]
+    return " ".join(content) if content else raw_query
+
+
 class HybridRetriever:
     """Combines lexical FTS5 BM25 + dense vector store using Reciprocal Rank Fusion."""
 
@@ -56,6 +124,8 @@ class HybridRetriever:
         rrf_k: int = 60,
         fts_weight: float = 1.0,
         vector_weight: float = 1.0,
+        min_semantic_score: float = 0.0,
+        min_rerank_score: float | None = None,
     ) -> None:
         self.store = store
         self.keyword_searcher = keyword_searcher
@@ -65,6 +135,8 @@ class HybridRetriever:
         self.rrf_k = max(1, rrf_k)
         self.fts_weight = fts_weight
         self.vector_weight = vector_weight
+        self.min_semantic_score = min_semantic_score
+        self.min_rerank_score = min_rerank_score
 
     def _fetch_lexical_candidates(
         self,
@@ -87,8 +159,9 @@ class HybridRetriever:
         combined = list(exact_hits)
 
         if len(combined) < fetch_limit:
+            stripped = _strip_stopwords(query)
             broad_hits = self.keyword_searcher.search(
-                query,
+                stripped,
                 limit=fetch_limit,
                 extensions=extensions,
                 modified_after_ns=modified_after_ns,
@@ -105,25 +178,104 @@ class HybridRetriever:
             combined = [h for h in combined if h.file_id == file_id]
         return combined[:pool_size]
 
+    def _fetch_semantic_candidates(
+        self,
+        query: str,
+        *,
+        target_files: int,
+        pool_size: int,
+        group_by_file: bool,
+        extensions: Sequence[str] | None,
+        modified_after_ns: int | None,
+        file_id: int | None,
+        min_sem: float,
+    ) -> list[tuple[int, float, ChunkDetails]]:
+        if self.vector_store.count <= 0:
+            return []
+
+        q_vec = self.embedder.embed_query(query)
+        has_filters = bool(extensions or modified_after_ns is not None or file_id is not None)
+        max_expand = min(self.vector_store.count, max(pool_size * 8, target_files * 40, 400))
+        top_k = min(
+            self.vector_store.count,
+            pool_size * (4 if has_filters else (2 if group_by_file else 1)),
+        )
+
+        # Dynamically expand vector candidate fetch if one large multi-chunk doc dominates top chunks.
+        filtered_hits: list[tuple[int, float, ChunkDetails]] = []
+        distinct_files: set[int] = set()
+
+        for _attempt in range(3):
+            raw_vec = self.vector_store.search(q_vec, top_k=top_k)
+            valid_raw = [(cid, sim) for cid, sim in raw_vec if sim >= min_sem]
+            if not valid_raw:
+                return []
+
+            details_map = self.store.fetch_chunk_details(
+                [cid for cid, _ in valid_raw],
+                extensions=extensions,
+                modified_after_ns=modified_after_ns,
+                file_id=file_id,
+            )
+            filtered_hits = []
+            distinct_files = set()
+            for cid, sim in valid_raw:
+                detail = details_map.get(cid)
+                if detail is not None:
+                    filtered_hits.append((cid, sim, detail))
+                    distinct_files.add(detail.file_id)
+
+            if not group_by_file:
+                return filtered_hits[:pool_size]
+            if len(distinct_files) >= target_files or top_k >= max_expand or len(raw_vec) < top_k:
+                break
+            top_k = min(max_expand, top_k * 3)
+
+        return filtered_hits
+
+    @staticmethod
+    def _collapse_by_file(
+        candidates: Sequence[HybridSearchResult],
+    ) -> list[HybridSearchResult]:
+        grouped: dict[int, HybridSearchResult] = {}
+        sections_by_file: dict[int, list[str]] = {}
+        ordered_files: list[int] = []
+
+        for item in candidates:
+            if item.page_or_section:
+                sec_list = sections_by_file.setdefault(item.file_id, [])
+                if item.page_or_section not in sec_list:
+                    sec_list.append(item.page_or_section)
+            if item.file_id not in grouped:
+                grouped[item.file_id] = item
+                ordered_files.append(item.file_id)
+
+        return [
+            replace(grouped[fid], matched_sections=tuple(sections_by_file.get(fid, ())))
+            for fid in ordered_files
+        ]
+
     def search(
         self,
         query: str,
         *,
-        limit: int = 10,
+        limit: int = 20,
         mode: Literal["hybrid", "keyword", "semantic"] = "hybrid",
         extensions: Sequence[str] | None = None,
         modified_after_ns: int | None = None,
         file_id: int | None = None,
         group_by_file: bool = True,
         use_reranker: bool = False,
-        candidate_pool: int = 30,
+        candidate_pool: int = 40,
+        min_semantic_score: float | None = None,
     ) -> list[HybridSearchResult]:
         """Search indexed chunks using keyword, semantic, or RRF hybrid retrieval."""
         cleaned_query = query.strip()
         if not cleaned_query or limit <= 0:
             return []
 
-        pool = max(candidate_pool, limit * 4)
+        eff_min_sem = self.min_semantic_score if min_semantic_score is None else min_semantic_score
+        pool = max(candidate_pool, limit * (8 if group_by_file else 4))
 
         fts_hits: list[KeywordSearchResult] = []
         if mode in ("hybrid", "keyword"):
@@ -136,25 +288,18 @@ class HybridRetriever:
             )
 
         vec_hits: list[tuple[int, float, ChunkDetails]] = []
-        if mode in ("hybrid", "semantic") and self.vector_store.count > 0:
-            q_vec = self.embedder.embed_query(cleaned_query)
-            # Over-fetch so SQLite metadata filters (extension/recency/file_id) still yield enough hits.
-            overfetch = pool * 4 if (extensions or modified_after_ns is not None or file_id is not None) else pool
-            raw_vec = self.vector_store.search(q_vec, top_k=overfetch)
-            details_map = self.store.fetch_chunk_details(
-                [cid for cid, _ in raw_vec],
+        if mode in ("hybrid", "semantic"):
+            vec_hits = self._fetch_semantic_candidates(
+                cleaned_query,
+                target_files=limit,
+                pool_size=pool,
+                group_by_file=group_by_file,
                 extensions=extensions,
                 modified_after_ns=modified_after_ns,
                 file_id=file_id,
+                min_sem=eff_min_sem,
             )
-            for cid, sim in raw_vec:
-                detail = details_map.get(cid)
-                if detail is not None:
-                    vec_hits.append((cid, sim, detail))
-                    if len(vec_hits) >= pool:
-                        break
 
-        # Build fused score records keyed by chunk_id.
         fts_by_id: dict[int, tuple[int, KeywordSearchResult]] = {
             hit.chunk_id: (rank, hit) for rank, hit in enumerate(fts_hits, start=1)
         }
@@ -231,79 +376,21 @@ class HybridRetriever:
             )
 
         candidates.sort(key=lambda r: r.score, reverse=True)
+        ranked = self._collapse_by_file(candidates) if group_by_file else candidates
 
-        if use_reranker and self.reranker is not None and candidates:
-            top_for_rerank = candidates[: min(20, len(candidates))]
+        if use_reranker and self.reranker is not None and ranked:
+            rerank_window = min(max(limit * 2, 30), len(ranked))
+            head = ranked[:rerank_window]
+            tail = ranked[rerank_window:]
             rerank_scores = self.reranker.score(
-                cleaned_query, [c.chunk_text for c in top_for_rerank]
+                cleaned_query, [c.chunk_text for c in head]
             )
-            reranked: list[HybridSearchResult] = []
-            for item, r_score in zip(top_for_rerank, rerank_scores):
-                reranked.append(
-                    HybridSearchResult(
-                        file_id=item.file_id,
-                        chunk_id=item.chunk_id,
-                        path=item.path,
-                        filename=item.filename,
-                        ext=item.ext,
-                        page_or_section=item.page_or_section,
-                        snippet=item.snippet,
-                        chunk_text=item.chunk_text,
-                        score=r_score,
-                        rrf_score=item.rrf_score,
-                        fts_rank=item.fts_rank,
-                        fts_score=item.fts_score,
-                        vector_rank=item.vector_rank,
-                        vector_score=item.vector_score,
-                        rerank_score=r_score,
-                        mtime_ns=item.mtime_ns,
-                        size_bytes=item.size_bytes,
-                    )
-                )
+            reranked = [
+                replace(item, score=r_score, rerank_score=r_score)
+                for item, r_score in zip(head, rerank_scores)
+                if self.min_rerank_score is None or r_score >= self.min_rerank_score
+            ]
             reranked.sort(key=lambda r: r.score, reverse=True)
-            candidates = reranked + candidates[len(top_for_rerank) :]
+            ranked = reranked if self.min_rerank_score is not None else (reranked + tail)
 
-        if not group_by_file:
-            return candidates[:limit]
-
-        # Collapse multiple chunk hits per document while tracking all matched sections.
-        grouped: dict[int, HybridSearchResult] = {}
-        sections_by_file: dict[int, list[str]] = {}
-        ordered_files: list[int] = []
-
-        for item in candidates:
-            if item.page_or_section:
-                sec_list = sections_by_file.setdefault(item.file_id, [])
-                if item.page_or_section not in sec_list:
-                    sec_list.append(item.page_or_section)
-            if item.file_id not in grouped:
-                grouped[item.file_id] = item
-                ordered_files.append(item.file_id)
-
-        results: list[HybridSearchResult] = []
-        for fid in ordered_files[:limit]:
-            best = grouped[fid]
-            sections = tuple(sections_by_file.get(fid, ()))
-            results.append(
-                HybridSearchResult(
-                    file_id=best.file_id,
-                    chunk_id=best.chunk_id,
-                    path=best.path,
-                    filename=best.filename,
-                    ext=best.ext,
-                    page_or_section=best.page_or_section,
-                    snippet=best.snippet,
-                    chunk_text=best.chunk_text,
-                    score=best.score,
-                    rrf_score=best.rrf_score,
-                    fts_rank=best.fts_rank,
-                    fts_score=best.fts_score,
-                    vector_rank=best.vector_rank,
-                    vector_score=best.vector_score,
-                    rerank_score=best.rerank_score,
-                    mtime_ns=best.mtime_ns,
-                    size_bytes=best.size_bytes,
-                    matched_sections=sections,
-                )
-            )
-        return results
+        return ranked[:limit]

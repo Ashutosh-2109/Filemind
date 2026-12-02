@@ -23,6 +23,11 @@ security:
     - ".venv"
     - "venv"
     - "node_modules"
+    - ".next"
+    - "dist"
+    - "build"
+    - ".turbo"
+    - "coverage"
     - "__pycache__"
     - ".ssh"
     - ".gnupg"
@@ -47,12 +52,16 @@ storage:
 
 indexing:
   max_file_size_mb: 100
+  max_data_blob_mb: 2
+  data_blob_extensions: [".csv", ".tsv", ".html", ".htm"]
   skip_cloud_placeholders: true
   chunk_size_chars: 1600
   chunk_overlap_chars: 200
   checkpoint_batch_size: 20
   embed_batch_size: 32
   sync_batch_size: 64
+  vector_save_interval_batches: 16
+  per_file_timeout_seconds: 30.0
 
 retrieval:
   embedding_model: "BAAI/bge-small-en-v1.5"
@@ -61,6 +70,11 @@ retrieval:
   vector_dtype: "float32"
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
   use_reranker: false
+  default_top_k: 20
+  max_top_k: 100
+  min_semantic_score: 0.46
+  # Optional CrossEncoder minimum logit when use_reranker=true (null leaves dense score gate in control).
+  min_rerank_score: null
 
 llm:
   provider: "ollama"

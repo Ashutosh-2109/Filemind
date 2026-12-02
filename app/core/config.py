@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 import yaml
 
+from app.core.exclusions import DEFAULT_DATA_BLOB_EXTENSIONS
 from app.core.path_guard import (
     DEFAULT_BLOCKED_DIR_NAMES,
     DEFAULT_BLOCKED_OPEN_EXTENSIONS,
@@ -40,26 +41,34 @@ class StorageConfig:
 
 @dataclass(frozen=True)
 class IndexingConfig:
-    """Resource-bounded indexing limits and chunking parameters."""
+    """Resource-bounded indexing limits, noise caps, timeouts, and chunking parameters."""
 
     max_file_size_mb: int = 100
+    max_data_blob_mb: int = 2
+    data_blob_extensions: tuple[str, ...] = DEFAULT_DATA_BLOB_EXTENSIONS
     skip_cloud_placeholders: bool = True
     chunk_size_chars: int = 1600
     chunk_overlap_chars: int = 200
     checkpoint_batch_size: int = 20
     embed_batch_size: int = 32
     sync_batch_size: int = 64
+    vector_save_interval_batches: int = 16
+    per_file_timeout_seconds: float = 30.0
 
 
 @dataclass(frozen=True)
 class RetrievalConfig:
-    """Embedding, vector storage precision, and reranking model settings."""
+    """Embedding, vector storage precision, result limits, and reranking settings."""
 
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
     vector_dtype: Literal["float32", "float16"] = "float32"
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     use_reranker: bool = False
+    default_top_k: int = 20
+    max_top_k: int = 100
+    min_semantic_score: float = 0.46
+    min_rerank_score: float | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +148,9 @@ def load_config(
     llm_raw = raw.get("llm") or {}
     mcp_raw = raw.get("mcp") or {}
 
+    raw_rerank_min = ret_raw.get("min_rerank_score")
+    min_rerank_score = float(raw_rerank_min) if raw_rerank_min is not None else None
+
     return FilemindConfig(
         project_name=str(raw.get("project_name", "Filemind")),
         project_root=root,
@@ -160,12 +172,18 @@ def load_config(
         ),
         indexing=IndexingConfig(
             max_file_size_mb=int(idx_raw.get("max_file_size_mb", 100)),
+            max_data_blob_mb=int(idx_raw.get("max_data_blob_mb", 2)),
+            data_blob_extensions=tuple(
+                idx_raw.get("data_blob_extensions") or DEFAULT_DATA_BLOB_EXTENSIONS
+            ),
             skip_cloud_placeholders=bool(idx_raw.get("skip_cloud_placeholders", True)),
             chunk_size_chars=int(idx_raw.get("chunk_size_chars", 1600)),
             chunk_overlap_chars=int(idx_raw.get("chunk_overlap_chars", 200)),
             checkpoint_batch_size=int(idx_raw.get("checkpoint_batch_size", 20)),
             embed_batch_size=int(idx_raw.get("embed_batch_size", 32)),
             sync_batch_size=int(idx_raw.get("sync_batch_size", 64)),
+            vector_save_interval_batches=int(idx_raw.get("vector_save_interval_batches", 16)),
+            per_file_timeout_seconds=float(idx_raw.get("per_file_timeout_seconds", 30.0)),
         ),
         retrieval=RetrievalConfig(
             embedding_model=str(ret_raw.get("embedding_model", "BAAI/bge-small-en-v1.5")),
@@ -173,6 +191,10 @@ def load_config(
             vector_dtype="float16" if str(ret_raw.get("vector_dtype", "float32")).lower() == "float16" else "float32",
             reranker_model=str(ret_raw.get("reranker_model", "cross-encoder/ms-marco-MiniLM-L-6-v2")),
             use_reranker=bool(ret_raw.get("use_reranker", False)),
+            default_top_k=int(ret_raw.get("default_top_k", 20)),
+            max_top_k=int(ret_raw.get("max_top_k", 100)),
+            min_semantic_score=float(ret_raw.get("min_semantic_score", 0.46)),
+            min_rerank_score=min_rerank_score,
         ),
         llm=LLMConfig(
             provider=str(llm_raw.get("provider", "ollama")),

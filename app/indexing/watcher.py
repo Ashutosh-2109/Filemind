@@ -11,6 +11,7 @@ from typing import Callable
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
+from app.core.exclusions import is_transient_temp_file
 from app.core.path_guard import PathGuard, PathSecurityError
 from app.indexing.scanner import IncrementalIndexer, IndexingProgress
 from app.indexing.vector_sync import VectorIndexSynchronizer, VectorSyncReport
@@ -23,16 +24,6 @@ class WatcherSyncEvent:
     paths_count: int
     index_progress: IndexingProgress
     vector_report: VectorSyncReport
-
-
-def _should_ignore_filename(path: Path) -> bool:
-    name = path.name
-    if not name:
-        return True
-    # Ignore Office temporary lockfiles (~$doc.docx) and transient temp files.
-    if name.startswith("~$") or name.casefold().endswith((".tmp", ".crdownload", ".part")):
-        return True
-    return False
 
 
 class _DebouncedEventHandler(FileSystemEventHandler):
@@ -88,7 +79,7 @@ class LiveIndexWatcher:
     def enqueue_path(self, raw_path: str | Path) -> None:
         """Record a path event timestamp if it passes PathGuard and filename filtering."""
         candidate = Path(raw_path)
-        if _should_ignore_filename(candidate):
+        if is_transient_temp_file(candidate):
             return
         try:
             validated = self.path_guard.validate_path(candidate, must_exist=False)

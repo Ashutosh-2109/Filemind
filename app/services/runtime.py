@@ -212,6 +212,8 @@ class FileMindRuntime:
             self.vector_store,
             self.embedder,
             reranker=self.reranker,
+            min_semantic_score=self.cfg.retrieval.min_semantic_score,
+            min_rerank_score=self.cfg.retrieval.min_rerank_score,
         )
         self.topic_organizer = TopicOrganizer(
             self.store,
@@ -228,6 +230,8 @@ class FileMindRuntime:
             mcp_client=self.mcp_client,
             llm_client=self.llm_client,
             topic_organizer=self.topic_organizer,
+            default_search_limit=self.cfg.retrieval.default_top_k,
+            max_search_limit=self.cfg.retrieval.max_top_k,
         )
         self.watcher = LiveIndexWatcher(
             self.path_guard,
@@ -346,11 +350,13 @@ class FileMindRuntime:
             self._append_log(
                 f"Started indexing ({len(self.path_guard.approved_roots)} root(s), force_retry={force_retry_failed})."
             )
+            last_logged_msg: list[str | None] = [None]
 
             def on_progress(prog: IndexingProgress) -> None:
                 with self._job_lock:
-                    self._job_state.stage = "extracting"
+                    self._job_state.stage = prog.stage
                     self._job_state.elapsed_seconds = round(time.monotonic() - t_mono, 2)
+                    self._job_state.files_total = prog.files_total
                     self._job_state.files_scanned = prog.files_scanned
                     self._job_state.files_indexed = prog.files_indexed
                     self._job_state.files_skipped_unchanged = prog.files_skipped_unchanged
@@ -358,7 +364,20 @@ class FileMindRuntime:
                     self._job_state.files_deleted = prog.files_deleted
                     self._job_state.files_failed = prog.files_failed
                     self._job_state.files_needs_ocr = prog.files_needs_ocr
+                    self._job_state.files_timed_out = prog.files_timed_out
                     self._job_state.current_path = prog.current_path
+                    self._state_cv.notify_all()
+                msg = prog.last_event_message
+                if msg and msg != last_logged_msg[0] and not msg.startswith("Hashing "):
+                    last_logged_msg[0] = msg
+                    self._append_log(msg)
+
+            def on_vector_progress(added_so_far: int, total_vecs: int) -> None:
+                with self._job_lock:
+                    self._job_state.stage = "syncing_vectors"
+                    self._job_state.elapsed_seconds = round(time.monotonic() - t_mono, 2)
+                    self._job_state.vectors_added = added_so_far
+                    self._job_state.total_vectors = total_vecs
                     self._state_cv.notify_all()
 
             try:
@@ -373,7 +392,9 @@ class FileMindRuntime:
                         self._job_state.elapsed_seconds = round(time.monotonic() - t_mono, 2)
                         self._state_cv.notify_all()
                     vec_rep: VectorSyncReport = self.syncer.sync(
-                        batch_size=self.cfg.indexing.sync_batch_size
+                        batch_size=self.cfg.indexing.sync_batch_size,
+                        save_every_batches=self.cfg.indexing.vector_save_interval_batches,
+                        progress_callback=on_vector_progress,
                     )
 
                 with self._job_lock:
@@ -381,6 +402,7 @@ class FileMindRuntime:
                     self._job_state.status = prog.status
                     self._job_state.stage = prog.status
                     self._job_state.elapsed_seconds = round(time.monotonic() - t_mono, 2)
+                    self._job_state.files_total = prog.files_total
                     self._job_state.files_scanned = prog.files_scanned
                     self._job_state.files_indexed = prog.files_indexed
                     self._job_state.files_skipped_unchanged = prog.files_skipped_unchanged
@@ -388,6 +410,7 @@ class FileMindRuntime:
                     self._job_state.files_deleted = prog.files_deleted
                     self._job_state.files_failed = prog.files_failed
                     self._job_state.files_needs_ocr = prog.files_needs_ocr
+                    self._job_state.files_timed_out = prog.files_timed_out
                     self._job_state.current_path = prog.current_path
                     self._job_state.vectors_added = vec_rep.vectors_added
                     self._job_state.vectors_removed = vec_rep.vectors_removed
@@ -395,7 +418,8 @@ class FileMindRuntime:
                     self._state_cv.notify_all()
                 self._append_log(
                     f"Indexing {prog.status} in {self._job_state.elapsed_seconds:.2f}s: "
-                    f"indexed={prog.files_indexed}, failed={prog.files_failed}, vectors={vec_rep.total_vectors}."
+                    f"indexed={prog.files_indexed}, timed_out={prog.files_timed_out}, "
+                    f"failed={prog.files_failed}, vectors={vec_rep.total_vectors}."
                 )
             except Exception as exc:
                 logger.exception("Background indexing job failed")
@@ -462,6 +486,7 @@ class FileMindRuntime:
         use_reranker: bool = False,
         limit: int = 20,
         offset: int = 0,
+        min_score: float | None = None,
     ) -> tuple[list[HybridSearchResult], int]:
         """Run search with pagination support and return (page_items, total_found)."""
         fetch_cap = max(1, offset + limit)
@@ -472,6 +497,7 @@ class FileMindRuntime:
                 extensions=extensions or None,
                 use_reranker=use_reranker,
                 limit=fetch_cap,
+                min_semantic_score=min_score,
             )
         return all_hits[offset : offset + limit], len(all_hits)
 

@@ -55,6 +55,7 @@ class IndexStats:
     total_chunks: int
     pending_embeddings: int
     pending_vector_deletes: int
+    timed_out_files: int = 0
 
 
 @dataclass(frozen=True)
@@ -580,7 +581,7 @@ class IndexStore:
     def get_failed_files(self) -> list[FileRecord]:
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM files WHERE status IN ('failed', 'needs_ocr') ORDER BY path;"
+                "SELECT * FROM files WHERE status IN ('failed', 'needs_ocr', 'timeout') ORDER BY path;"
             ).fetchall()
             return [self._row_to_file(r) for r in rows]
 
@@ -605,6 +606,7 @@ class IndexStore:
             indexed_files=counts.get("indexed", 0),
             needs_ocr_files=counts.get("needs_ocr", 0),
             failed_files=counts.get("failed", 0),
+            timed_out_files=counts.get("timeout", 0),
             skipped_files=counts.get("skipped_size", 0) + counts.get("skipped_cloud", 0),
             deleted_files=counts.get("deleted", 0),
             total_chunks=int(chunk_row["total"] or 0),
@@ -632,7 +634,12 @@ class IndexStore:
                 [int(cid) for cid in chunk_ids],
             )
 
-    def fetch_unembedded_chunks(self, limit: int = 256) -> list[tuple[int, str]]:
+    def fetch_unembedded_chunks(
+        self,
+        limit: int = 256,
+        *,
+        after_id: int = 0,
+    ) -> list[tuple[int, str]]:
         """Return (chunk_id, text) pairs awaiting vector embedding for indexed files."""
         with self.connect() as conn:
             rows = conn.execute(
@@ -640,11 +647,11 @@ class IndexStore:
                 SELECT c.id, c.text
                 FROM chunks AS c
                 JOIN files AS f ON f.id = c.file_id
-                WHERE c.embedded = 0 AND f.status = 'indexed'
+                WHERE c.embedded = 0 AND f.status = 'indexed' AND c.id > ?
                 ORDER BY c.id ASC
                 LIMIT ?;
                 """,
-                (limit,),
+                (after_id, limit),
             ).fetchall()
             return [(int(r["id"]), str(r["text"])) for r in rows]
 

@@ -84,7 +84,14 @@ class SentenceTransformerEmbedder:
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(self._model_name, device=self.device)
+            try:
+                self._model = SentenceTransformer(
+                    self._model_name, device=self.device, local_files_only=True
+                )
+            except OSError:
+                self._model = SentenceTransformer(
+                    self._model_name, device=self.device, local_files_only=False
+                )
             get_dim = getattr(self._model, "get_embedding_dimension", None) or getattr(
                 self._model, "get_sentence_embedding_dimension", None
             )
@@ -150,7 +157,14 @@ class CrossEncoderReranker:
         if self._model is None:
             from sentence_transformers import CrossEncoder
 
-            self._model = CrossEncoder(self._model_name, device=self.device)
+            try:
+                self._model = CrossEncoder(
+                    self._model_name, device=self.device, local_files_only=True
+                )
+            except OSError:
+                self._model = CrossEncoder(
+                    self._model_name, device=self.device, local_files_only=False
+                )
         return self._model
 
     def score(self, query: str, passages: Sequence[str]) -> list[float]:

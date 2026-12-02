@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core.config import IndexingConfig, load_config
+from app.core.exclusions import check_size_exclusion, is_transient_temp_file
 from app.core.path_guard import PathGuard, PathSecurityError
 from app.document_processing.extractors import ExtractorRegistry
 from app.indexing.win_attributes import is_cloud_placeholder
@@ -146,7 +147,7 @@ class FolderProfiler:
                             dirs_blocked += 1
                         continue
 
-                    if not is_file:
+                    if not is_file or is_transient_temp_file(entry_path):
                         continue
 
                     try:
@@ -169,7 +170,16 @@ class FolderProfiler:
                         continue
 
                     is_supported = self.extractors.supports(validated_file)
-                    exceeds = is_supported and size > max_bytes
+                    exceeds = is_supported and (
+                        check_size_exclusion(
+                            validated_file,
+                            size,
+                            max_file_size_mb=self.config.max_file_size_mb,
+                            max_data_blob_mb=self.config.max_data_blob_mb,
+                            data_blob_extensions=self.config.data_blob_extensions,
+                        )
+                        is not None
+                    )
 
                     largest_candidates.append(
                         LargestFileEntry(

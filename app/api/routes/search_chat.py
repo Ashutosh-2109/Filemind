@@ -36,6 +36,7 @@ async def search_files(
             use_reranker=req.use_reranker,
             limit=req.limit,
             offset=req.offset,
+            min_score=req.min_score,
         )
     )
     items = [

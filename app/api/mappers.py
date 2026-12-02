@@ -28,6 +28,7 @@ def to_stats_out(stats: IndexStats) -> IndexStatsOut:
         indexed_files=stats.indexed_files,
         needs_ocr_files=stats.needs_ocr_files,
         failed_files=stats.failed_files,
+        timed_out_files=stats.timed_out_files,
         skipped_files=stats.skipped_files,
         deleted_files=stats.deleted_files,
         total_chunks=stats.total_chunks,
@@ -37,6 +38,14 @@ def to_stats_out(stats: IndexStats) -> IndexStatsOut:
 
 
 def to_job_state_out(state: IndexJobState, stats: IndexStats) -> IndexJobStateOut:
+    remaining = max(0, state.files_total - state.files_scanned) if state.files_total > 0 else 0
+    if state.files_total > 0:
+        progress_pct = round(min(100.0, (state.files_scanned / state.files_total) * 100.0), 1)
+    elif not state.running and state.status == "completed":
+        progress_pct = 100.0
+    else:
+        progress_pct = 0.0
+
     return IndexJobStateOut(
         running=state.running,
         status=state.status,
@@ -45,6 +54,8 @@ def to_job_state_out(state: IndexJobState, stats: IndexStats) -> IndexJobStateOu
         elapsed_seconds=state.elapsed_seconds,
         files_total=state.files_total,
         files_scanned=state.files_scanned,
+        files_remaining=remaining,
+        progress_pct=progress_pct,
         files_indexed=state.files_indexed,
         files_skipped_unchanged=state.files_skipped_unchanged,
         files_moved=state.files_moved,
