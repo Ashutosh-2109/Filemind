@@ -185,6 +185,12 @@ class IndexJobStateOut(BaseModel):
     total_vectors: int
     last_error: str | None = None
     recent_logs: list[str]
+    indexed_files_list: list[str] = Field(default_factory=list)
+    unchanged_files_list: list[str] = Field(default_factory=list)
+    skipped_files_list: list[str] = Field(default_factory=list)
+    failed_files_list: list[str] = Field(default_factory=list)
+    timed_out_files_list: list[str] = Field(default_factory=list)
+    remaining_files_list: list[str] = Field(default_factory=list)
     stats: IndexStatsOut
 
 

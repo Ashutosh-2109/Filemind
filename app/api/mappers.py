@@ -70,6 +70,12 @@ def to_job_state_out(state: IndexJobState, stats: IndexStats) -> IndexJobStateOu
         total_vectors=state.total_vectors,
         last_error=state.last_error,
         recent_logs=list(state.recent_logs),
+        indexed_files_list=list(state.indexed_files_list),
+        unchanged_files_list=list(state.unchanged_files_list),
+        skipped_files_list=list(state.skipped_files_list),
+        failed_files_list=list(state.failed_files_list),
+        timed_out_files_list=list(state.timed_out_files_list),
+        remaining_files_list=list(state.remaining_files_list),
         stats=to_stats_out(stats),
     )
 

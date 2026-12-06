@@ -56,6 +56,9 @@ export function SettingsIndexingDrawer({
   const [scopes, setScopes] = useState<WriteScopes>(DEFAULT_SCOPES);
 
   const [busy, setBusy] = useState(false);
+  const [activeBucket, setActiveBucket] = useState<
+    "indexed" | "unchanged" | "skipped" | "failed" | "timed_out" | "remaining" | null
+  >(null);
   const [notice, setNotice] = useState<{ kind: "info" | "success" | "danger"; text: string } | null>(
     null,
   );
@@ -117,8 +120,50 @@ export function SettingsIndexingDrawer({
     );
   }
 
-  const skippedCount =
-    (jobState?.files_skipped_unchanged ?? 0) + (jobState?.files_skipped_limit_or_cloud ?? 0);
+  const fileBuckets: Array<{
+    key: "indexed" | "unchanged" | "skipped" | "failed" | "timed_out" | "remaining";
+    label: string;
+    count: number;
+    items: string[];
+  }> = [
+    {
+      key: "indexed",
+      label: "Newly Indexed",
+      count: jobState?.files_indexed ?? 0,
+      items: jobState?.indexed_files_list ?? [],
+    },
+    {
+      key: "unchanged",
+      label: "Already Indexed (Skipped)",
+      count: jobState?.files_skipped_unchanged ?? 0,
+      items: jobState?.unchanged_files_list ?? [],
+    },
+    {
+      key: "skipped",
+      label: "Excluded / Skipped",
+      count: jobState?.files_skipped_limit_or_cloud ?? 0,
+      items: jobState?.skipped_files_list ?? [],
+    },
+    {
+      key: "failed",
+      label: "Failed",
+      count: jobState?.files_failed ?? 0,
+      items: jobState?.failed_files_list ?? [],
+    },
+    {
+      key: "timed_out",
+      label: "Timed Out",
+      count: jobState?.files_timed_out ?? 0,
+      items: jobState?.timed_out_files_list ?? [],
+    },
+    {
+      key: "remaining",
+      label: "Remaining",
+      count: jobState?.files_remaining ?? 0,
+      items: jobState?.remaining_files_list ?? [],
+    },
+  ];
+  const selectedBucket = fileBuckets.find((b) => b.key === activeBucket) ?? null;
 
   return (
     <div className="overlay-backdrop" role="dialog" aria-modal="true" aria-label="Settings and Indexing Drawer">
@@ -390,38 +435,66 @@ export function SettingsIndexingDrawer({
               </div>
             )}
 
-            <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "0.5rem" }}>
-              <div className="kpi-card" style={{ padding: "0.55rem" }}>
-                <div className="kpi-label">Indexed</div>
-                <div className="kpi-value" style={{ fontSize: "1.05rem" }}>
-                  {jobState?.files_indexed ?? 0}
-                </div>
-              </div>
-              <div className="kpi-card" style={{ padding: "0.55rem" }}>
-                <div className="kpi-label">Skipped</div>
-                <div className="kpi-value" style={{ fontSize: "1.05rem" }}>
-                  {skippedCount}
-                </div>
-              </div>
-              <div className="kpi-card" style={{ padding: "0.55rem" }}>
-                <div className="kpi-label">Failed</div>
-                <div className="kpi-value" style={{ fontSize: "1.05rem" }}>
-                  {jobState?.files_failed ?? 0}
-                </div>
-              </div>
-              <div className="kpi-card" style={{ padding: "0.55rem" }}>
-                <div className="kpi-label">Timed Out</div>
-                <div className="kpi-value" style={{ fontSize: "1.05rem" }}>
-                  {jobState?.files_timed_out ?? 0}
-                </div>
-              </div>
-              <div className="kpi-card" style={{ padding: "0.55rem" }}>
-                <div className="kpi-label">Remaining</div>
-                <div className="kpi-value" style={{ fontSize: "1.05rem" }}>
-                  {jobState?.files_remaining ?? 0}
-                </div>
-              </div>
+            <div
+              className="alert alert-info"
+              style={{ marginBottom: "0.65rem", fontSize: "0.8rem", padding: "0.55rem 0.75rem" }}
+            >
+              <span>
+                Note: <strong>Already indexed files will be skipped automatically</strong> during
+                incremental scans when unchanged. Click any category card below to inspect exact
+                files, or click <strong>Retry Failed</strong> to re-process timed-out/failed files.
+              </span>
             </div>
+
+            <div
+              className="kpi-grid"
+              style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "0.5rem" }}
+            >
+              {fileBuckets.map((bucket) => {
+                const isSelected = activeBucket === bucket.key;
+                return (
+                  <button
+                    key={bucket.key}
+                    type="button"
+                    className="kpi-card"
+                    onClick={() =>
+                      setActiveBucket((prev) => (prev === bucket.key ? null : bucket.key))
+                    }
+                    style={{
+                      padding: "0.55rem 0.65rem",
+                      textAlign: "left",
+                      borderColor: isSelected ? "var(--accent)" : undefined,
+                      background: isSelected ? "var(--accent-soft)" : undefined,
+                    }}
+                  >
+                    <div className="kpi-label">{bucket.label}</div>
+                    <div className="kpi-value" style={{ fontSize: "1.05rem" }}>
+                      {bucket.count}
+                    </div>
+                    <div className="kpi-hint" style={{ fontSize: "0.7rem" }}>
+                      {isSelected ? "Hide file list" : "Click to inspect"}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {selectedBucket && (
+              <div style={{ marginBottom: "0.75rem" }}>
+                <div className="field-label">
+                  {selectedBucket.label} Files ({selectedBucket.items.length}
+                  {selectedBucket.count > selectedBucket.items.length
+                    ? ` shown of ${selectedBucket.count}`
+                    : ""}
+                  )
+                </div>
+                <div className="log-terminal" style={{ maxHeight: 150 }}>
+                  {selectedBucket.items.length > 0
+                    ? selectedBucket.items.join("\n")
+                    : `No files in "${selectedBucket.label}" for this run yet.`}
+                </div>
+              </div>
+            )}
 
             <div className="form-grid" style={{ marginBottom: "0.75rem" }}>
               <div>
@@ -504,27 +577,41 @@ export function SettingsIndexingDrawer({
               </span>
             </div>
 
-            <div className="row-gap" style={{ marginBottom: "0.7rem" }}>
-              <label className="checkbox-row">
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem", marginBottom: "0.75rem" }}>
+              <label className="checkbox-row" style={{ alignItems: "flex-start" }}>
                 <input
                   type="radio"
                   name="perm-mode"
+                  style={{ marginTop: "0.2rem" }}
                   checked={!writeModeTarget}
                   onChange={() => {
                     setWriteModeTarget(false);
                     setConfirmWrite(false);
                   }}
                 />
-                <span>Strict Read-Only Mode (Recommended)</span>
+                <div>
+                  <strong>Strict Read-Only Mode (Recommended)</strong>
+                  <div className="card-subtitle" style={{ marginTop: "0.1rem", fontSize: "0.79rem" }}>
+                    Blocks all file creation, moves, renames, copies, and deletions. Only indexing,
+                    searching, text previews, and opening documents are permitted.
+                  </div>
+                </div>
               </label>
-              <label className="checkbox-row">
+              <label className="checkbox-row" style={{ alignItems: "flex-start" }}>
                 <input
                   type="radio"
                   name="perm-mode"
+                  style={{ marginTop: "0.2rem" }}
                   checked={writeModeTarget}
                   onChange={() => setWriteModeTarget(true)}
                 />
-                <span>Session Write Mode (Granular Scopes)</span>
+                <div>
+                  <strong>Session Write Mode (Granular Scopes)</strong>
+                  <div className="card-subtitle" style={{ marginTop: "0.1rem", fontSize: "0.79rem" }}>
+                    Temporarily permits only the checked operations below after explicit user
+                    confirmation, and resets back to Read-Only automatically when the server restarts.
+                  </div>
+                </div>
               </label>
             </div>
 

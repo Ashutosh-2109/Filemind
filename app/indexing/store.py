@@ -539,6 +539,27 @@ class IndexStore:
                 )
         return len(file_ids)
 
+    def purge_inactive_root_files(self, active_root_ids: Sequence[int]) -> int:
+        """Mark files under deactivated/removed approved roots as deleted with tombstones."""
+        with self.connect() as conn:
+            if active_root_ids:
+                placeholders = ",".join("?" for _ in active_root_ids)
+                conn.execute(
+                    f"UPDATE approved_roots SET active = 0 WHERE id NOT IN ({placeholders});",
+                    tuple(active_root_ids),
+                )
+                rows = conn.execute(
+                    f"SELECT id FROM files WHERE status != 'deleted' AND root_id NOT IN ({placeholders});",
+                    tuple(active_root_ids),
+                ).fetchall()
+            else:
+                conn.execute("UPDATE approved_roots SET active = 0;")
+                rows = conn.execute(
+                    "SELECT id FROM files WHERE status != 'deleted';"
+                ).fetchall()
+            stale_ids = [int(r["id"]) for r in rows]
+        return self.mark_files_deleted(stale_ids)
+
     def start_run(self, notes: str | None = None) -> int:
         with self.connect() as conn:
             cur = conn.execute(
@@ -761,6 +782,68 @@ class IndexStore:
             )
             for r in rows
         ]
+
+    def fetch_chunk_window(
+        self,
+        file_id: int,
+        *,
+        center_chunk_id: int,
+        radius_before: int = 1,
+        radius_after: int = 2,
+        max_chars: int = 2400,
+    ) -> list[ChunkDetails]:
+        """Return contiguous neighboring chunks around a match to avoid title-only context."""
+        with self.connect() as conn:
+            anchor = conn.execute(
+                "SELECT chunk_index FROM chunks WHERE id = ? AND file_id = ?;",
+                (center_chunk_id, file_id),
+            ).fetchone()
+            if anchor is None:
+                return self.fetch_top_chunks_for_file(file_id, limit=3)
+
+            idx = int(anchor["chunk_index"])
+            lo = max(0, idx - max(0, radius_before))
+            hi = idx + max(0, radius_after)
+            rows = conn.execute(
+                """
+                SELECT
+                    c.id AS chunk_id,
+                    f.id AS file_id,
+                    f.path AS path,
+                    f.filename AS filename,
+                    f.ext AS ext,
+                    c.chunk_index AS chunk_index,
+                    c.page_or_section AS page_or_section,
+                    c.text AS text,
+                    f.mtime_ns AS mtime_ns,
+                    f.size_bytes AS size_bytes
+                FROM chunks AS c
+                JOIN files AS f ON f.id = c.file_id
+                WHERE c.file_id = ? AND f.status = 'indexed' AND c.chunk_index BETWEEN ? AND ?
+                ORDER BY c.chunk_index ASC;
+                """,
+                (file_id, lo, hi),
+            ).fetchall()
+
+        selected: list[ChunkDetails] = []
+        used_chars = 0
+        for r in rows:
+            detail = ChunkDetails(
+                chunk_id=int(r["chunk_id"]),
+                file_id=int(r["file_id"]),
+                path=str(r["path"]),
+                filename=str(r["filename"]),
+                ext=str(r["ext"]),
+                page_or_section=str(r["page_or_section"]) if r["page_or_section"] else None,
+                text=str(r["text"]),
+                mtime_ns=int(r["mtime_ns"]),
+                size_bytes=int(r["size_bytes"]),
+            )
+            if selected and used_chars + len(detail.text) > max_chars and detail.chunk_id != center_chunk_id:
+                continue
+            selected.append(detail)
+            used_chars += len(detail.text)
+        return selected
 
     def fetch_chunk_details(
         self,

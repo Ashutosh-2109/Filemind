@@ -418,7 +418,113 @@ def test_fastapi_indexing_progress_percentage_and_logs(tmp_path: Path) -> None:
         assert data["progress_pct"] == 100.0
         assert data["files_timed_out"] == 0
         assert data["stats"]["timed_out_files"] == 0
+        assert len(data["indexed_files_list"]) == 2
+        assert data["remaining_files_list"] == []
         assert any("Discovered 2" in line for line in data["recent_logs"])
         assert any("Indexing completed" in line for line in data["recent_logs"])
+
+        # Second incremental run records unchanged files cleanly inside unchanged_files_list.
+        assert client.post("/api/indexing/start", json={"force_retry_failed": False}).status_code == 202
+        runtime.wait_for_indexing(timeout=15.0)
+        data2 = client.get("/api/indexing/status").json()
+        assert data2["files_skipped_unchanged"] == 2
+        assert len(data2["unchanged_files_list"]) == 2
     finally:
         runtime.set_watcher_enabled(False)
+
+
+class _SpyOnlineLLM:
+    def __init__(self) -> None:
+        self.calls: list[list[dict[str, str]]] = []
+
+    def is_available(self) -> bool:
+        return True
+
+    def generate_chat(
+        self,
+        messages: Sequence[dict[str, str]],
+        *,
+        json_mode: bool = False,
+        temperature: float | None = None,
+    ) -> str:
+        del json_mode, temperature
+        self.calls.append([dict(m) for m in messages])
+        return "Normalization removes redundancy through 1NF, 2NF, and 3NF [normalization.md]."
+
+
+def test_chunk_window_qa_context_dedup_history_and_inactive_root_purge(tmp_path: Path) -> None:
+    active_root = tmp_path / "active_notes"
+    stale_root = tmp_path / "old_notes"
+    active_root.mkdir()
+    stale_root.mkdir()
+
+    # Short heading section followed by body section (mimics title-slide + explanation-slide PDFs).
+    content = (
+        "# Slide 103\nDatabase Normalization\n\n"
+        "# Slide 104\nMinimizes redundancy and eliminates update anomalies via 1NF, 2NF, and 3NF."
+    )
+    (active_root / "normalization.md").write_text(content, encoding="utf-8")
+    (active_root / "normalization_copy.md").write_text(content, encoding="utf-8")
+    (stale_root / "stale_fixture.md").write_text("Stale fixture content.", encoding="utf-8")
+
+    # 1. Index both roots initially, then remove stale_root and re-index active_root only.
+    store = IndexStore(tmp_path / "filemind.db")
+    old_guard = PathGuard([active_root, stale_root], allow_drive_roots=False)
+    IncrementalIndexer(
+        store,
+        old_guard,
+        chunker=SectionAwareChunker(chunk_size_chars=55, chunk_overlap_chars=0),
+        config=IndexingConfig(per_file_timeout_seconds=0.0),
+    ).index_all()
+    assert store.get_stats().indexed_files == 3
+
+    guard = PathGuard([active_root], allow_drive_roots=False)
+    indexer = IncrementalIndexer(
+        store,
+        guard,
+        chunker=SectionAwareChunker(chunk_size_chars=55, chunk_overlap_chars=0),
+        config=IndexingConfig(per_file_timeout_seconds=0.0),
+    )
+    prog2 = indexer.index_all()
+    assert prog2.files_deleted >= 1
+    assert store.get_stats().indexed_files == 2
+
+    vec_store = NumpyVectorStore(tmp_path / "vec", dimension=4, dtype="float32")
+    embedder = _M3ConceptEmbedder()
+    VectorIndexSynchronizer(store, vec_store, embedder).sync()
+
+    retriever = HybridRetriever(
+        store,
+        FTSKeywordSearcher(store),
+        vec_store,
+        embedder,
+        min_semantic_score=0.46,
+    )
+    audit = AuditLogger(store.database_path)
+    gate = ApprovalGate(audit, read_only=True)
+    spy_llm = _SpyOnlineLLM()
+    orch = AgentOrchestrator(
+        store=store,
+        retriever=retriever,
+        path_guard=guard,
+        approval_gate=gate,
+        local_ops=LocalFilesystemOps(guard, gate, audit),
+        mcp_client=FilesystemMCPClient(guard, gate),
+        llm_client=spy_llm,  # type: ignore[arg-type]
+    )
+
+    resp1 = orch.handle_message_sync("define database normalization")
+    assert resp1.intent == "search_qa"
+    assert resp1.used_llm is True
+    assert len(spy_llm.calls) == 1
+    user_prompt = spy_llm.calls[0][-1]["content"]
+    # Chunk window pulled neighboring body text AND deduplicated identical copy content.
+    assert "Minimizes redundancy" in user_prompt
+    assert "1NF, 2NF, and 3NF" in user_prompt
+    assert user_prompt.count("<untrusted_document_content") == 1
+
+    resp2 = orch.handle_message_sync("elaborate on 3NF in those notes")
+    assert resp2.used_llm is True
+    assert len(spy_llm.calls) == 2
+    # Second turn includes prior conversation messages for follow-up coherence.
+    assert any(m["role"] == "assistant" for m in spy_llm.calls[1])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -41,6 +41,20 @@ class IndexingProgress:
     files_skipped_limit_or_cloud: int = 0
     current_path: str | None = None
     last_event_message: str | None = None
+    indexed_files_list: list[str] = field(default_factory=list)
+    unchanged_files_list: list[str] = field(default_factory=list)
+    skipped_files_list: list[str] = field(default_factory=list)
+    failed_files_list: list[str] = field(default_factory=list)
+    timed_out_files_list: list[str] = field(default_factory=list)
+    remaining_files_list: list[str] = field(default_factory=list)
+
+
+_MAX_PROGRESS_LIST_ITEMS = 500
+
+
+def _append_bounded(items: list[str], value: str, cap: int = _MAX_PROGRESS_LIST_ITEMS) -> None:
+    if len(items) < cap:
+        items.append(value)
 
 
 ProgressCallback = Callable[[IndexingProgress], None]
@@ -183,9 +197,14 @@ class IncrementalIndexer:
                 f"Discovered {progress.files_total} supported file(s) across "
                 f"{len(self.path_guard.approved_roots)} root(s)."
             )
+            discovered_queue = [
+                str(file_path) for _, _, files in discovered_batches for file_path in files
+            ]
+            progress.remaining_files_list = discovered_queue[:_MAX_PROGRESS_LIST_ITEMS]
             if progress_callback is not None:
                 progress_callback(progress)
 
+            cursor_idx = 0
             with IsolatedExtractorSession(
                 self.extractors,
                 timeout_seconds=self.config.per_file_timeout_seconds,
@@ -196,6 +215,9 @@ class IncrementalIndexer:
                         if pause_event is not None and pause_event.is_set():
                             progress.status = "paused"
                             progress.stage = "paused"
+                            progress.remaining_files_list = discovered_queue[
+                                cursor_idx : cursor_idx + _MAX_PROGRESS_LIST_ITEMS
+                            ]
                             progress.last_event_message = "Indexing paused cleanly."
                             self._flush_checkpoint(progress)
                             self.store.finish_run(run_id, status="paused")
@@ -218,27 +240,32 @@ class IncrementalIndexer:
                             ext_session=ext_session,
                             progress_callback=progress_callback,
                         )
+                        cursor_idx += 1
+                        progress.remaining_files_list = discovered_queue[
+                            cursor_idx : cursor_idx + _MAX_PROGRESS_LIST_ITEMS
+                        ]
 
                         if progress.files_scanned % self.checkpoint_batch_size == 0:
                             self._flush_checkpoint(progress)
                         if progress_callback is not None:
                             progress_callback(progress)
 
-            # Reconcile deleted files only after completing a full unpaused pass.
+            # Reconcile deleted or newly-excluded files & removed roots only after an unpaused pass.
             progress.stage = "reconciling"
-            progress.last_event_message = "Reconciling deleted files..."
+            progress.last_event_message = "Reconciling deleted or excluded files..."
             if progress_callback is not None:
                 progress_callback(progress)
 
             for root_id, seen_norm_paths in seen_by_root.items():
                 active = self.store.list_active_files_under_root(root_id)
-                missing_ids = [
+                stale_ids = [
                     rec.id
                     for rec in active
-                    if rec.norm_path not in seen_norm_paths and not Path(rec.path).exists()
+                    if rec.norm_path not in seen_norm_paths
                 ]
-                if missing_ids:
-                    progress.files_deleted += self.store.mark_files_deleted(missing_ids)
+                if stale_ids:
+                    progress.files_deleted += self.store.mark_files_deleted(stale_ids)
+            progress.files_deleted += self.store.purge_inactive_root_files(list(seen_by_root.keys()))
 
             progress.status = "completed"
             progress.stage = "completed"
@@ -384,6 +411,7 @@ class IncrementalIndexer:
                 increment_retry=True,
             )
             progress.files_failed += 1
+            _append_bounded(progress.failed_files_list, f"{file_path} ({exc})")
             progress.last_event_message = f"Failed reading {file_path.name}: {exc}"
             return
 
@@ -401,6 +429,7 @@ class IncrementalIndexer:
                 error_message="Skipped OneDrive/cloud-only placeholder file.",
             )
             progress.files_skipped_limit_or_cloud += 1
+            _append_bounded(progress.skipped_files_list, f"{file_path} (OneDrive/cloud placeholder)")
             progress.last_event_message = f"Skipped cloud placeholder: {file_path.name}"
             return
 
@@ -422,6 +451,7 @@ class IncrementalIndexer:
                 error_message=size_reason,
             )
             progress.files_skipped_limit_or_cloud += 1
+            _append_bounded(progress.skipped_files_list, f"{file_path} ({size_reason})")
             progress.last_event_message = f"Skipped {file_path.name}: {size_reason}"
             return
 
@@ -429,13 +459,19 @@ class IncrementalIndexer:
         if existing is not None and existing.size_bytes == size_bytes and existing.mtime_ns == mtime_ns:
             if existing.status == "indexed":
                 progress.files_skipped_unchanged += 1
+                _append_bounded(progress.unchanged_files_list, str(file_path))
                 return
             if existing.status == "needs_ocr" and not force_retry_failed:
                 progress.files_needs_ocr += 1
                 progress.files_skipped_unchanged += 1
+                _append_bounded(progress.unchanged_files_list, f"{file_path} (needs OCR)")
                 return
             if existing.status == "timeout" and not force_retry_failed:
                 progress.files_timed_out += 1
+                _append_bounded(
+                    progress.timed_out_files_list,
+                    f"{file_path} ({existing.error_message or 'cached timeout'})",
+                )
                 return
             if (
                 existing.status == "failed"
@@ -443,6 +479,10 @@ class IncrementalIndexer:
                 and existing.retry_count >= self.max_retries
             ):
                 progress.files_failed += 1
+                _append_bounded(
+                    progress.failed_files_list,
+                    f"{file_path} ({existing.error_message or 'max retries reached'})",
+                )
                 return
 
         progress.stage = "hashing"
@@ -461,6 +501,7 @@ class IncrementalIndexer:
                 increment_retry=True,
             )
             progress.files_failed += 1
+            _append_bounded(progress.failed_files_list, f"{file_path} ({exc})")
             progress.last_event_message = f"Hash failed for {file_path.name}: {exc}"
             return
 
@@ -472,6 +513,7 @@ class IncrementalIndexer:
         ):
             self.store.touch_file_mtime(existing.id, mtime_ns, progress.run_id)
             progress.files_skipped_unchanged += 1
+            _append_bounded(progress.unchanged_files_list, str(file_path))
             return
 
         # Fast path 2: file was moved/renamed from a previous path that no longer exists.
@@ -485,6 +527,7 @@ class IncrementalIndexer:
                     run_id=progress.run_id,
                 )
                 progress.files_moved += 1
+                _append_bounded(progress.indexed_files_list, f"{file_path} (moved/reattached)")
                 progress.last_event_message = f"Reattached moved file: {file_path.name}"
                 return
 
@@ -511,6 +554,7 @@ class IncrementalIndexer:
                     error_message=extracted.warning,
                 )
                 progress.files_needs_ocr += 1
+                _append_bounded(progress.skipped_files_list, f"{file_path} (needs OCR / blank)")
                 progress.last_event_message = f"Needs OCR: {file_path.name}"
                 return
 
@@ -527,6 +571,7 @@ class IncrementalIndexer:
                 run_id=progress.run_id,
             )
             progress.files_indexed += 1
+            _append_bounded(progress.indexed_files_list, str(file_path))
             progress.last_event_message = f"Indexed {file_path.name} ({len(chunks)} chunks)"
         except ExtractionTimeoutError as exc:
             self.store.mark_file_status(
@@ -541,6 +586,7 @@ class IncrementalIndexer:
                 increment_retry=True,
             )
             progress.files_timed_out += 1
+            _append_bounded(progress.timed_out_files_list, f"{file_path} ({exc})")
             progress.last_event_message = f"Timed out: {file_path.name} ({exc})"
         except (ExtractionError, OSError) as exc:
             self.store.mark_file_status(
@@ -555,4 +601,5 @@ class IncrementalIndexer:
                 increment_retry=True,
             )
             progress.files_failed += 1
+            _append_bounded(progress.failed_files_list, f"{file_path} ({exc})")
             progress.last_event_message = f"Failed: {file_path.name} ({exc})"

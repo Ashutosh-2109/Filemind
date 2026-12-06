@@ -78,6 +78,12 @@ function buildFetchMock(overrides?: { readOnly?: boolean; allowDelete?: boolean;
         total_vectors: 14,
         last_error: null,
         recent_logs: ["[12:00:00] Discovered 6 files", "[12:00:03] Timed out: slow.pdf"],
+        indexed_files_list: ["C:\\Notes\\rag.pdf", "C:\\Notes\\ml_intro.md"],
+        unchanged_files_list: ["C:\\Notes\\old_unchanged.md"],
+        skipped_files_list: [],
+        failed_files_list: [],
+        timed_out_files_list: ["C:\\Notes\\slow.pdf (timeout)"],
+        remaining_files_list: [],
         stats: {
           total_files: 6,
           indexed_files: 5,
@@ -462,6 +468,19 @@ describe("FileMind React Dashboard", () => {
     await user.click(screen.getByRole("button", { name: /Open Settings and Indexing Drawer/i }));
     await waitFor(() => {
       expect(screen.getByText(/Timed out: slow.pdf/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/Already indexed files will be skipped automatically/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Blocks all file creation, moves, renames, copies, and deletions/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Temporarily permits only the checked operations below/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Timed Out/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/C:\\Notes\\slow\.pdf \(timeout\)/i)).toBeInTheDocument();
     });
     const timeoutInput = screen.getByLabelText(/Per-File Timeout/i);
     await user.clear(timeoutInput);

@@ -40,6 +40,21 @@ export function App() {
     });
   }, [refreshState]);
 
+  // Periodically re-check /api/health while local Ollama is offline so starting 'ollama serve' flips online automatically.
+  useEffect(() => {
+    if (health === null || health.ollama_online) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void refreshState().catch(() => {
+        // Ignore transient poll errors
+      });
+    }, 10_000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [health, refreshState]);
+
   // Subscribe to SSE stream whenever background indexing starts running.
   useEffect(() => {
     if (!jobState?.running || typeof EventSource === "undefined") {
@@ -105,6 +120,7 @@ export function App() {
         health={health}
         jobState={jobState}
         onOpenSettings={() => setSettingsOpen(true)}
+        onRefreshHealth={() => void refreshState()}
       />
 
       <main className="main-content">

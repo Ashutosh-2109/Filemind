@@ -66,7 +66,7 @@ export function ChatWorkspace({ onPreviewFile, onOpenDocument }: ChatWorkspacePr
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMode, setSearchMode] = useState<"hybrid" | "keyword" | "semantic">("hybrid");
   const [extFilter, setExtFilter] = useState("");
-  const [useReranker, setUseReranker] = useState(false);
+  const [useReranker, setUseReranker] = useState(true);
   const [pageSize, setPageSize] = useState(20);
   const [minScore, setMinScore] = useState("");
   const [offset, setOffset] = useState(0);

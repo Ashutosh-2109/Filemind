@@ -15,6 +15,7 @@ interface TopHeaderProps {
   health: HealthResponse | null;
   jobState: IndexJobStateOut | null;
   onOpenSettings: () => void;
+  onRefreshHealth?: () => void;
 }
 
 const TABS: Array<{ id: DashboardTab; label: string; icon: typeof MessageSquare }> = [
@@ -30,6 +31,7 @@ export function TopHeader({
   health,
   jobState,
   onOpenSettings,
+  onRefreshHealth,
 }: TopHeaderProps) {
   const isReadOnly = health?.read_only ?? true;
   const indexingRunning = jobState?.running ?? false;
@@ -81,10 +83,19 @@ export function TopHeader({
             </span>
           </button>
 
-          <span className="header-pill" title={`Local Ollama (${health?.ollama_model ?? "qwen2.5:7b"})`}>
+          <button
+            type="button"
+            className="header-pill pill-button"
+            onClick={onRefreshHealth}
+            title={
+              health?.ollama_online
+                ? `Local Ollama (${health.ollama_model}) connected — click to re-check`
+                : `Local Ollama (${health?.ollama_model ?? "qwen2.5:7b"}) offline at 127.0.0.1:11434 — run 'ollama serve' and click to re-check`
+            }
+          >
             <span className={`dot ${health?.ollama_online ? "dot-green" : "dot-gray"}`} />
             <span>{health?.ollama_online ? "LLM Online" : "LLM Offline"}</span>
-          </span>
+          </button>
 
           <button
             type="button"

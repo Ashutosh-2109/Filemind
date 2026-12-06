@@ -69,6 +69,12 @@ export interface IndexJobStateOut {
   total_vectors: number;
   last_error: string | null;
   recent_logs: string[];
+  indexed_files_list: string[];
+  unchanged_files_list: string[];
+  skipped_files_list: string[];
+  failed_files_list: string[];
+  timed_out_files_list: string[];
+  remaining_files_list: string[];
   stats: IndexStatsOut;
 }
 

@@ -72,6 +72,12 @@ class IndexJobState:
     total_vectors: int = 0
     last_error: str | None = None
     recent_logs: list[str] = field(default_factory=list)
+    indexed_files_list: list[str] = field(default_factory=list)
+    unchanged_files_list: list[str] = field(default_factory=list)
+    skipped_files_list: list[str] = field(default_factory=list)
+    failed_files_list: list[str] = field(default_factory=list)
+    timed_out_files_list: list[str] = field(default_factory=list)
+    remaining_files_list: list[str] = field(default_factory=list)
 
 
 def persist_approved_roots(
@@ -235,6 +241,10 @@ class FileMindRuntime:
             topic_organizer=self.topic_organizer,
             default_search_limit=self.cfg.retrieval.default_top_k,
             max_search_limit=self.cfg.retrieval.max_top_k,
+            use_reranker=(
+                self.cfg.retrieval.use_reranker
+                or isinstance(self.embedder, SentenceTransformerEmbedder)
+            ),
         )
         self.watcher = LiveIndexWatcher(
             self.path_guard,
@@ -383,21 +393,30 @@ class FileMindRuntime:
             )
             last_logged_msg: list[str | None] = [None]
 
+            def sync_prog_fields(prog: IndexingProgress, stage_override: str | None = None) -> None:
+                self._job_state.stage = stage_override or prog.stage
+                self._job_state.elapsed_seconds = round(time.monotonic() - t_mono, 2)
+                self._job_state.files_total = prog.files_total
+                self._job_state.files_scanned = prog.files_scanned
+                self._job_state.files_indexed = prog.files_indexed
+                self._job_state.files_skipped_unchanged = prog.files_skipped_unchanged
+                self._job_state.files_moved = prog.files_moved
+                self._job_state.files_deleted = prog.files_deleted
+                self._job_state.files_failed = prog.files_failed
+                self._job_state.files_needs_ocr = prog.files_needs_ocr
+                self._job_state.files_timed_out = prog.files_timed_out
+                self._job_state.files_skipped_limit_or_cloud = prog.files_skipped_limit_or_cloud
+                self._job_state.current_path = prog.current_path
+                self._job_state.indexed_files_list = list(prog.indexed_files_list)
+                self._job_state.unchanged_files_list = list(prog.unchanged_files_list)
+                self._job_state.skipped_files_list = list(prog.skipped_files_list)
+                self._job_state.failed_files_list = list(prog.failed_files_list)
+                self._job_state.timed_out_files_list = list(prog.timed_out_files_list)
+                self._job_state.remaining_files_list = list(prog.remaining_files_list)
+
             def on_progress(prog: IndexingProgress) -> None:
                 with self._job_lock:
-                    self._job_state.stage = prog.stage
-                    self._job_state.elapsed_seconds = round(time.monotonic() - t_mono, 2)
-                    self._job_state.files_total = prog.files_total
-                    self._job_state.files_scanned = prog.files_scanned
-                    self._job_state.files_indexed = prog.files_indexed
-                    self._job_state.files_skipped_unchanged = prog.files_skipped_unchanged
-                    self._job_state.files_moved = prog.files_moved
-                    self._job_state.files_deleted = prog.files_deleted
-                    self._job_state.files_failed = prog.files_failed
-                    self._job_state.files_needs_ocr = prog.files_needs_ocr
-                    self._job_state.files_timed_out = prog.files_timed_out
-                    self._job_state.files_skipped_limit_or_cloud = prog.files_skipped_limit_or_cloud
-                    self._job_state.current_path = prog.current_path
+                    sync_prog_fields(prog)
                     self._state_cv.notify_all()
                 msg = prog.last_event_message
                 if msg and msg != last_logged_msg[0] and not msg.startswith("Hashing "):
@@ -432,19 +451,7 @@ class FileMindRuntime:
                 with self._job_lock:
                     self._job_state.running = False
                     self._job_state.status = prog.status
-                    self._job_state.stage = prog.status
-                    self._job_state.elapsed_seconds = round(time.monotonic() - t_mono, 2)
-                    self._job_state.files_total = prog.files_total
-                    self._job_state.files_scanned = prog.files_scanned
-                    self._job_state.files_indexed = prog.files_indexed
-                    self._job_state.files_skipped_unchanged = prog.files_skipped_unchanged
-                    self._job_state.files_moved = prog.files_moved
-                    self._job_state.files_deleted = prog.files_deleted
-                    self._job_state.files_failed = prog.files_failed
-                    self._job_state.files_needs_ocr = prog.files_needs_ocr
-                    self._job_state.files_timed_out = prog.files_timed_out
-                    self._job_state.files_skipped_limit_or_cloud = prog.files_skipped_limit_or_cloud
-                    self._job_state.current_path = prog.current_path
+                    sync_prog_fields(prog, stage_override=prog.status)
                     self._job_state.vectors_added = vec_rep.vectors_added
                     self._job_state.vectors_removed = vec_rep.vectors_removed
                     self._job_state.total_vectors = vec_rep.total_vectors
@@ -487,7 +494,7 @@ class FileMindRuntime:
     def _copy_job_state(self) -> IndexJobState:
         return IndexJobState(
             **{
-                k: list(v) if k == "recent_logs" else v
+                k: list(v) if isinstance(v, list) else v
                 for k, v in self._job_state.__dict__.items()
             }
         )
