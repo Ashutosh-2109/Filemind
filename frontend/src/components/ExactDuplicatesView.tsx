@@ -130,7 +130,7 @@ export function ExactDuplicatesView({
           <div className="modal-card" style={{ width: "min(560px, 94vw)" }}>
             <div className="modal-header">
               <div className="row-gap">
-                <ShieldAlert size={18} color="#dc2626" />
+                <ShieldAlert size={18} color="var(--danger)" />
                 <strong>Confirm Move to Recycle Bin</strong>
               </div>
             </div>

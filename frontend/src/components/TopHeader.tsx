@@ -4,8 +4,10 @@ import {
   Layers,
   Lock,
   MessageSquare,
+  Moon,
   Settings,
   ShieldAlert,
+  Sun,
 } from "lucide-react";
 import type { DashboardTab, HealthResponse, IndexJobStateOut } from "../types/api";
 
@@ -16,6 +18,8 @@ interface TopHeaderProps {
   jobState: IndexJobStateOut | null;
   onOpenSettings: () => void;
   onRefreshHealth?: () => void;
+  theme?: "light" | "dark";
+  onToggleTheme?: () => void;
 }
 
 const TABS: Array<{ id: DashboardTab; label: string; icon: typeof MessageSquare }> = [
@@ -32,6 +36,8 @@ export function TopHeader({
   jobState,
   onOpenSettings,
   onRefreshHealth,
+  theme = "light",
+  onToggleTheme,
 }: TopHeaderProps) {
   const isReadOnly = health?.read_only ?? true;
   const indexingRunning = jobState?.running ?? false;
@@ -116,6 +122,20 @@ export function TopHeader({
             <Settings size={15} />
             <span>Settings</span>
           </button>
+
+          {onToggleTheme && (
+            <button
+              type="button"
+              className="header-pill pill-button"
+              onClick={onToggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              aria-pressed={theme === "dark"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+              <span>{theme === "dark" ? "Light" : "Dark"}</span>
+            </button>
+          )}
         </div>
       </div>
     </header>

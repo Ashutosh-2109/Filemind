@@ -373,6 +373,8 @@ function buildFetchMock(overrides?: { readOnly?: boolean; allowDelete?: boolean;
 describe("FileMind React Dashboard", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
+    delete document.documentElement.dataset.theme;
   });
 
   it("renders strictly four primary dashboard tabs and defaults to Read-Only", async () => {
@@ -521,5 +523,29 @@ describe("FileMind React Dashboard", () => {
     await waitFor(() => {
       expect(screen.getByText(/Operation completed: moved/i)).toBeInTheDocument();
     });
+  });
+
+  it("toggles dark mode and persists preference across renders", async () => {
+    vi.stubGlobal("fetch", buildFetchMock());
+    const user = userEvent.setup();
+    const { unmount } = render(<App />);
+
+    expect(document.documentElement.dataset.theme).toBe("light");
+    const toggleToDark = screen.getByRole("button", { name: /Switch to dark mode/i });
+    await user.click(toggleToDark);
+
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem("filemind-theme")).toBe("dark");
+    expect(screen.getByRole("button", { name: /Switch to light mode/i })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    unmount();
+    render(<App />);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    await user.click(screen.getByRole("button", { name: /Switch to light mode/i }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(window.localStorage.getItem("filemind-theme")).toBe("light");
   });
 });

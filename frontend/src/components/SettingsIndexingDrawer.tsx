@@ -619,7 +619,7 @@ export function SettingsIndexingDrawer({
               <div
                 style={{
                   background: "var(--warning-soft)",
-                  border: "1px solid #fde68a",
+                  border: "1px solid var(--warning-border)",
                   borderRadius: "8px",
                   padding: "0.75rem",
                   marginBottom: "0.75rem",

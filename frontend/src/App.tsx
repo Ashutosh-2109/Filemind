@@ -14,7 +14,26 @@ import type {
   IndexJobStateOut,
 } from "./types/api";
 
+type ThemeMode = "light" | "dark";
+const THEME_STORAGE_KEY = "filemind-theme";
+
+function getInitialTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") {
+      return saved;
+    }
+    if (typeof window.matchMedia === "function") {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  } catch {
+    // Ignore storage or matchMedia access errors
+  }
+  return "light";
+}
+
 export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [activeTab, setActiveTab] = useState<DashboardTab>("chat");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [jobState, setJobState] = useState<IndexJobStateOut | null>(null);
@@ -32,6 +51,22 @@ export function App() {
     const [h, j] = await Promise.all([api.getHealth(), api.getIndexingStatus()]);
     setHealth(h);
     setJobState(j);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === "dark" ? "light" : "dark";
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -121,6 +156,8 @@ export function App() {
         jobState={jobState}
         onOpenSettings={() => setSettingsOpen(true)}
         onRefreshHealth={() => void refreshState()}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
       <main className="main-content">
