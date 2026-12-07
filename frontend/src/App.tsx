@@ -187,6 +187,7 @@ export function App() {
             onPreviewFile={(path) => void handlePreviewFile(path)}
             onOpenDocument={(path) => void handleOpenDocument(path)}
             onOpenSettings={() => setSettingsOpen(true)}
+            onRefreshState={refreshState}
           />
         )}
 

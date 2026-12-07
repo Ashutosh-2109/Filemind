@@ -2,6 +2,7 @@ import type {
   ChatResponse,
   CombineExecuteResponse,
   CombinePreviewResponse,
+  DuplicateKeepStrategy,
   ExactDuplicatesResponse,
   FilePreviewOut,
   FsOperationResponse,
@@ -12,6 +13,7 @@ import type {
   OpenFileResponse,
   PermissionsResponse,
   ProfileReportOut,
+  RemoveAllDuplicatesResponse,
   SearchResponse,
   TopicListResponse,
   WriteScopes,
@@ -153,6 +155,16 @@ export const api = {
     }),
 
   getExactDuplicates: () => requestJson<ExactDuplicatesResponse>("/api/duplicates/exact"),
+
+  removeAllDuplicates: (payload: {
+    keep_strategy: DuplicateKeepStrategy;
+    reason?: string;
+    confirm: boolean;
+  }) =>
+    requestJson<RemoveAllDuplicatesResponse>("/api/duplicates/remove-all", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   getTopics: () => requestJson<TopicListResponse>("/api/topics"),
 

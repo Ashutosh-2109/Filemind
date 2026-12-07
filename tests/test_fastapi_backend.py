@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 from typing import Sequence
@@ -360,5 +361,116 @@ def test_permissions_write_scopes_combine_and_gated_fs_ops(tmp_path: Path) -> No
         assert ab["fts_chunk_parity_ok"] is True
         assert ab["vector_chunk_parity_ok"] is True
         assert len(ab["recent_audit"]) >= 3
+    finally:
+        runtime.shutdown()
+
+
+def test_remove_all_exact_duplicates_respects_scopes_and_keeps_one(tmp_path: Path) -> None:
+    client, runtime, _ = _build_test_client(tmp_path)
+    corpus = tmp_path / "dup_docs"
+    backup = corpus / "backup"
+    backup.mkdir(parents=True)
+
+    f_orig = corpus / "lecture_notes.md"
+    f_copy1 = backup / "lecture_notes_copy1.md"
+    f_copy2 = backup / "lecture_notes_copy2.md"
+    f_unique = corpus / "unique_topic.md"
+
+    payload = "Exact SHA-256 duplicate content for retrieval notes.\n" * 4
+    f_orig.write_text(payload, encoding="utf-8")
+    f_copy1.write_text(payload, encoding="utf-8")
+    f_copy2.write_text(payload, encoding="utf-8")
+    f_unique.write_text("Completely different unique content.", encoding="utf-8")
+
+    # Deterministic mtimes so 'oldest' keeps f_orig cleanly
+    os.utime(f_orig, (1700000100, 1700000100))
+    os.utime(f_copy1, (1700000200, 1700000200))
+    os.utime(f_copy2, (1700000300, 1700000300))
+
+    trashed: list[str] = []
+
+    def _fake_trash(path_str: str) -> None:
+        trashed.append(path_str)
+        Path(path_str).unlink(missing_ok=True)
+
+    runtime.local_ops._trash_fn = _fake_trash
+
+    try:
+        assert client.post("/api/config/roots", json={"path": str(corpus), "persist": False}).status_code == 200
+        assert client.post("/api/indexing/start", json={"force_retry_failed": False}).status_code == 202
+        deadline = time.time() + 15.0
+        while time.time() < deadline:
+            if not client.get("/api/indexing/status").json()["running"]:
+                break
+            time.sleep(0.05)
+
+        before = client.get("/api/duplicates/exact").json()
+        assert len(before["groups"]) == 1
+        assert before["total_duplicate_files"] == 2
+
+        # 1. Blocked in Read-Only mode
+        ro_resp = client.post(
+            "/api/duplicates/remove-all",
+            json={"keep_strategy": "oldest", "confirm": True},
+        )
+        assert ro_resp.status_code == 403
+        assert trashed == []
+
+        # 2. Enable Write Mode WITHOUT allow_delete -> still 403
+        assert (
+            client.post(
+                "/api/permissions/mode",
+                json={
+                    "read_only": False,
+                    "scopes": {"allow_combine": True, "allow_delete": False},
+                    "confirm_write_activation": True,
+                },
+            ).status_code
+            == 200
+        )
+        no_scope = client.post(
+            "/api/duplicates/remove-all",
+            json={"keep_strategy": "oldest", "confirm": True},
+        )
+        assert no_scope.status_code == 403
+        assert trashed == []
+
+        # 3. Enable allow_delete, but confirm=False -> 403
+        assert (
+            client.post(
+                "/api/permissions/mode",
+                json={
+                    "read_only": False,
+                    "scopes": {"allow_delete": True},
+                    "confirm_write_activation": True,
+                },
+            ).status_code
+            == 200
+        )
+        unconfirmed = client.post(
+            "/api/duplicates/remove-all",
+            json={"keep_strategy": "oldest", "confirm": False},
+        )
+        assert unconfirmed.status_code == 403
+        assert trashed == []
+
+        # 4. Confirmed batch remove keeps 1 original and trashes ONLY the 2 copies
+        res = client.post(
+            "/api/duplicates/remove-all",
+            json={"keep_strategy": "oldest", "confirm": True},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["removed_count"] == 2
+        assert body["failures"] == []
+        assert len(body["kept_paths"]) == 1
+        assert Path(body["kept_paths"][0]).resolve() == f_orig.resolve()
+        assert f_orig.is_file()
+        assert not f_copy1.exists() and not f_copy2.exists()
+        assert f_unique.is_file()
+
+        after = client.get("/api/duplicates/exact").json()
+        assert after["groups"] == []
+        assert after["total_duplicate_files"] == 0
     finally:
         runtime.shutdown()

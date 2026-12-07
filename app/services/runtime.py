@@ -7,6 +7,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import logging
+import os
 from pathlib import Path
 import threading
 import time
@@ -587,6 +588,94 @@ class FileMindRuntime:
         """Return ONLY exact SHA-256 identical file groups (no semantic similarity)."""
         with self.index_lock:
             return find_exact_duplicates(self.store)
+
+    def remove_all_exact_duplicates(
+        self,
+        *,
+        keep_strategy: Literal["oldest", "newest", "shortest_path"] = "oldest",
+        reason: str = (
+            "User explicitly confirmed moving all redundant exact SHA-256 duplicates to Recycle Bin."
+        ),
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Keep one copy per SHA-256 duplicate group and safe-delete redundant copies to Recycle Bin."""
+        if not confirm:
+            raise ApprovalDeniedError("Removing all duplicates requires explicit confirm=true.")
+
+        with self._explicit_confirmation(note=f"API remove_all_duplicates ({keep_strategy})"):
+            if self.approval_gate.read_only:
+                self.audit_logger.log_event(
+                    actor="policy",
+                    operation="local:safe_delete",
+                    source_path="duplicates:all",
+                    approval_status="denied_read_only",
+                    outcome="blocked",
+                    details={"reason": reason, "tool_source": "api"},
+                )
+                raise ApprovalDeniedError(
+                    "Blocked 'local:safe_delete' because Filemind is in read-only mode."
+                )
+            if (
+                self.approval_gate.write_scopes is not None
+                and not self.approval_gate.write_scopes.allows_operation("local:safe_delete")
+            ):
+                self.audit_logger.log_event(
+                    actor="policy",
+                    operation="local:safe_delete",
+                    source_path="duplicates:all",
+                    approval_status="denied_scope",
+                    outcome="blocked",
+                    details={"reason": reason, "tool_source": "api"},
+                )
+                raise ApprovalDeniedError(
+                    "Blocked 'local:safe_delete' because that permission scope is disabled in Write Mode."
+                )
+
+            report = find_exact_duplicates(self.store)
+            kept_paths: list[str] = []
+            removed_paths: list[str] = []
+            reclaimed_bytes = 0
+            failures: list[dict[str, str]] = []
+
+            for group in report.groups:
+                if len(group.files) <= 1:
+                    continue
+                if keep_strategy == "newest":
+                    keep = min(group.files, key=lambda f: (-f.mtime_ns, len(f.path), f.path))
+                elif keep_strategy == "shortest_path":
+                    keep = min(group.files, key=lambda f: (len(f.path), f.mtime_ns, f.path))
+                else:
+                    keep = min(group.files, key=lambda f: (f.mtime_ns, len(f.path), f.path))
+
+                keep_norm = os.path.normcase(keep.path)
+                kept_paths.append(keep.path)
+                for candidate in group.files:
+                    if candidate.id == keep.id or os.path.normcase(candidate.path) == keep_norm:
+                        continue
+                    try:
+                        deleted = self.local_ops.safe_delete(candidate.path, reason=reason)
+                        removed_paths.append(str(deleted))
+                        reclaimed_bytes += int(candidate.size_bytes)
+                    except ApprovalDeniedError:
+                        raise
+                    except Exception as exc:
+                        failures.append({"path": candidate.path, "error": str(exc)})
+
+            if removed_paths:
+                self.indexer.sync_paths(removed_paths, notes="api_remove_all_duplicates")
+                self.syncer.sync(batch_size=self.cfg.indexing.sync_batch_size)
+                self._append_log(
+                    f"Moved {len(removed_paths)} exact duplicate copy/copies to Recycle Bin "
+                    f"(kept {len(kept_paths)} primary file(s), reclaimed {reclaimed_bytes} bytes)."
+                )
+
+            return {
+                "kept_paths": kept_paths,
+                "removed_paths": removed_paths,
+                "removed_count": len(removed_paths),
+                "reclaimed_bytes": reclaimed_bytes,
+                "failures": failures,
+            }
 
     def discover_topics(
         self,

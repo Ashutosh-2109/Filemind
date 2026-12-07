@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, ExternalLink, Eye, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import type {
+  DuplicateKeepStrategy,
   ExactDuplicateFileOut,
   ExactDuplicatesResponse,
   HealthResponse,
@@ -13,6 +14,29 @@ interface ExactDuplicatesViewProps {
   onPreviewFile: (path: string) => void;
   onOpenDocument: (path: string) => void;
   onOpenSettings: () => void;
+  onRefreshState?: () => Promise<void> | void;
+}
+
+function pickKeepFile(
+  files: ExactDuplicateFileOut[],
+  strategy: DuplicateKeepStrategy,
+): ExactDuplicateFileOut {
+  const sorted = [...files].sort((a, b) => {
+    if (strategy === "newest") {
+      if (b.mtime_ns !== a.mtime_ns) return b.mtime_ns - a.mtime_ns;
+      if (a.path.length !== b.path.length) return a.path.length - b.path.length;
+      return a.path.localeCompare(b.path);
+    }
+    if (strategy === "shortest_path") {
+      if (a.path.length !== b.path.length) return a.path.length - b.path.length;
+      if (a.mtime_ns !== b.mtime_ns) return a.mtime_ns - b.mtime_ns;
+      return a.path.localeCompare(b.path);
+    }
+    if (a.mtime_ns !== b.mtime_ns) return a.mtime_ns - b.mtime_ns;
+    if (a.path.length !== b.path.length) return a.path.length - b.path.length;
+    return a.path.localeCompare(b.path);
+  });
+  return sorted[0];
 }
 
 export function ExactDuplicatesView({
@@ -20,11 +44,14 @@ export function ExactDuplicatesView({
   onPreviewFile,
   onOpenDocument,
   onOpenSettings,
+  onRefreshState,
 }: ExactDuplicatesViewProps) {
   const [report, setReport] = useState<ExactDuplicatesResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<ExactDuplicateFileOut | null>(null);
+  const [removeAllOpen, setRemoveAllOpen] = useState(false);
+  const [keepStrategy, setKeepStrategy] = useState<DuplicateKeepStrategy>("oldest");
   const [deleteMessage, setDeleteMessage] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -65,12 +92,52 @@ export function ExactDuplicatesView({
       );
       setDeleteCandidate(null);
       await loadDuplicates();
+      await onRefreshState?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setDeleting(false);
     }
   }
+
+  async function handleConfirmRemoveAll() {
+    if (!report || report.total_duplicate_files <= 0) return;
+    setDeleting(true);
+    setError(null);
+    setDeleteMessage(null);
+    try {
+      const res = await api.removeAllDuplicates({
+        keep_strategy: keepStrategy,
+        reason: `User explicitly confirmed moving all redundant exact SHA-256 duplicates to Recycle Bin (keep ${keepStrategy}).`,
+        confirm: true,
+      });
+      setRemoveAllOpen(false);
+      if (res.failures.length > 0) {
+        setError(
+          `${res.failures.length} file(s) could not be moved to Recycle Bin: ${res.failures
+            .map((f) => `${f.path} (${f.error})`)
+            .join("; ")}`,
+        );
+      }
+      setDeleteMessage(
+        `Moved ${res.removed_count} duplicate copy/copies to Recycle Bin, keeping ${res.kept_paths.length} original file(s) (${formatBytes(res.reclaimed_bytes)} freed).`,
+      );
+      await loadDuplicates();
+      await onRefreshState?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const bulkPlan = (report?.groups ?? [])
+    .filter((g) => g.files.length > 1)
+    .map((group) => {
+      const keep = pickKeepFile(group.files, keepStrategy);
+      const remove = group.files.filter((f) => f.file_id !== keep.file_id);
+      return { group, keep, remove };
+    });
 
   return (
     <div>
@@ -83,10 +150,23 @@ export function ExactDuplicatesView({
               Semantically similar documents are excluded, and nothing is ever deleted automatically.
             </p>
           </div>
-          <button type="button" className="btn btn-primary" disabled={loading} onClick={() => void loadDuplicates()}>
-            <RefreshCw size={14} />
-            <span>{loading ? "Scanning..." : "Scan Exact Duplicates"}</span>
-          </button>
+          <div className="row-gap">
+            {canSafeDelete && report && report.groups.length > 0 && report.total_duplicate_files > 0 && (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={loading || deleting}
+                onClick={() => setRemoveAllOpen(true)}
+              >
+                <Trash2 size={14} />
+                <span>Remove All Duplicates ({report.total_duplicate_files})</span>
+              </button>
+            )}
+            <button type="button" className="btn btn-primary" disabled={loading} onClick={() => void loadDuplicates()}>
+              <RefreshCw size={14} />
+              <span>{loading ? "Scanning..." : "Scan Exact Duplicates"}</span>
+            </button>
+          </div>
         </div>
 
         <div className="kpi-grid" style={{ marginBottom: 0 }}>
@@ -122,6 +202,101 @@ export function ExactDuplicatesView({
           <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
             Permissions
           </button>
+        </div>
+      )}
+
+      {removeAllOpen && report && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Remove All Duplicates">
+          <div className="modal-card" style={{ width: "min(680px, 95vw)" }}>
+            <div className="modal-header">
+              <div className="row-gap">
+                <ShieldAlert size={18} color="var(--danger)" />
+                <strong>Confirm Remove All Duplicates (Recycle Bin)</strong>
+              </div>
+            </div>
+            <div className="modal-body">
+              <p style={{ margin: 0 }}>
+                FileMind will keep <strong>1 copy per duplicate group</strong> and move{" "}
+                <strong>{report.total_duplicate_files} redundant copy/copies</strong> (
+                {formatBytes(report.total_reclaimable_bytes)}) to the Windows Recycle Bin.
+              </p>
+
+              <div>
+                <label className="field-label" htmlFor="dup-keep-strategy">
+                  Which copy should be kept in each group?
+                </label>
+                <select
+                  id="dup-keep-strategy"
+                  className="select"
+                  value={keepStrategy}
+                  disabled={deleting}
+                  onChange={(e) => setKeepStrategy(e.target.value as DuplicateKeepStrategy)}
+                >
+                  <option value="oldest">Keep Oldest Modified File (Original)</option>
+                  <option value="shortest_path">Keep Shortest Path (Top-Level Folder)</option>
+                  <option value="newest">Keep Newest Modified File</option>
+                </select>
+              </div>
+
+              <div
+                style={{
+                  maxHeight: 240,
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "0.55rem",
+                }}
+              >
+                {bulkPlan.map((item, idx) => (
+                  <div
+                    key={item.group.sha256}
+                    style={{
+                      background: "var(--bg-muted)",
+                      border: "1px solid var(--border)",
+                      borderRadius: "8px",
+                      padding: "0.55rem 0.7rem",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    <div style={{ marginBottom: "0.3rem" }}>
+                      <strong>Group #{idx + 1}</strong> ({formatBytes(item.group.file_size_bytes)})
+                    </div>
+                    <div className="row-gap" style={{ marginBottom: "0.2rem" }}>
+                      <span className="badge badge-success">KEEP</span>
+                      <span className="path-text">{item.keep.path}</span>
+                    </div>
+                    {item.remove.map((dup) => (
+                      <div key={dup.file_id} className="row-gap" style={{ marginTop: "0.2rem" }}>
+                        <span className="badge badge-danger">RECYCLE</span>
+                        <span className="path-text">{dup.path}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              <div className="row-gap" style={{ justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={deleting}
+                  onClick={() => setRemoveAllOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={deleting}
+                  onClick={() => void handleConfirmRemoveAll()}
+                >
+                  {deleting
+                    ? "Moving to Recycle Bin..."
+                    : `Confirm Move ${report.total_duplicate_files} Duplicates to Recycle Bin`}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

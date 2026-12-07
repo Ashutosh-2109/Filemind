@@ -338,6 +338,27 @@ class ExactDuplicatesResponse(BaseModel):
     total_reclaimable_bytes: int
 
 
+class RemoveAllDuplicatesRequest(BaseModel):
+    keep_strategy: Literal["oldest", "newest", "shortest_path"] = "oldest"
+    reason: str = (
+        "User explicitly confirmed moving all redundant exact SHA-256 duplicates to Recycle Bin."
+    )
+    confirm: bool = False
+
+
+class RemoveAllDuplicateFailureOut(BaseModel):
+    path: str
+    error: str
+
+
+class RemoveAllDuplicatesResponse(BaseModel):
+    kept_paths: list[str]
+    removed_paths: list[str]
+    removed_count: int
+    reclaimed_bytes: int
+    failures: list[RemoveAllDuplicateFailureOut] = Field(default_factory=list)
+
+
 class TopicDiscoverRequest(BaseModel):
     method: Literal["auto", "hdbscan", "kmeans", "agglomerative"] = "auto"
     n_clusters: int | None = Field(default=None, ge=2, le=50)

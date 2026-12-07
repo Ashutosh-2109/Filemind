@@ -15,6 +15,8 @@ from app.api.schemas import (
     ExactDuplicateFileOut,
     ExactDuplicateGroupOut,
     ExactDuplicatesResponse,
+    RemoveAllDuplicatesRequest,
+    RemoveAllDuplicatesResponse,
     TopicCollectionOut,
     TopicDiscoverRequest,
     TopicListResponse,
@@ -53,6 +55,21 @@ async def get_exact_duplicates(
         total_duplicate_files=report.total_duplicate_files,
         total_reclaimable_bytes=report.total_reclaimable_bytes,
     )
+
+
+@router.post("/duplicates/remove-all", response_model=RemoveAllDuplicatesResponse)
+async def remove_all_exact_duplicates(
+    req: RemoveAllDuplicatesRequest,
+    runtime: FileMindRuntime = Depends(get_runtime),
+) -> RemoveAllDuplicatesResponse:
+    result = await anyio.to_thread.run_sync(
+        lambda: runtime.remove_all_exact_duplicates(
+            keep_strategy=req.keep_strategy,
+            reason=req.reason,
+            confirm=req.confirm,
+        )
+    )
+    return RemoveAllDuplicatesResponse(**result)
 
 
 @router.post("/topics/discover", response_model=TopicListResponse)

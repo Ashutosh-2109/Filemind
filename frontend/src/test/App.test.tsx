@@ -210,6 +210,16 @@ function buildFetchMock(overrides?: { readOnly?: boolean; allowDelete?: boolean;
       });
     }
 
+    if (url === "/api/duplicates/remove-all" && method === "POST") {
+      return jsonResponse({
+        kept_paths: ["C:\\Notes\\ml_notes.md"],
+        removed_paths: ["C:\\Notes\\backup\\ml_notes_copy.md"],
+        removed_count: 1,
+        reclaimed_bytes: 2048,
+        failures: [],
+      });
+    }
+
     if (url === "/api/duplicates/exact") {
       return jsonResponse({
         groups: [
@@ -233,13 +243,13 @@ function buildFetchMock(overrides?: { readOnly?: boolean; allowDelete?: boolean;
                 path: "C:\\Notes\\backup\\ml_notes_copy.md",
                 ext: ".md",
                 size_bytes: 2048,
-                mtime_ns: 1700000000000000000,
+                mtime_ns: 1700000001000000000,
                 mtime_utc: "2026-12-01T11:00:00+00:00",
               },
             ],
           },
         ],
-        total_duplicate_files: 2,
+        total_duplicate_files: 1,
         total_reclaimable_bytes: 2048,
       });
     }
@@ -436,6 +446,9 @@ describe("FileMind React Dashboard", () => {
       expect(screen.getByText("ml_notes_copy.md")).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: /Recycle/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Remove All Duplicates/i }),
+    ).not.toBeInTheDocument();
 
     // 2. Topic Organization + user-selected combination
     await user.click(screen.getByRole("button", { name: "Topic Organization" }));
@@ -522,6 +535,23 @@ describe("FileMind React Dashboard", () => {
     await user.click(screen.getByRole("button", { name: /Confirm Move to Recycle Bin/i }));
     await waitFor(() => {
       expect(screen.getByText(/Operation completed: moved/i)).toBeInTheDocument();
+    });
+
+    // Also test Remove All Duplicates workflow in Write Mode with delete scope
+    const removeAllBtn = screen.getByRole("button", { name: /Remove All Duplicates \(1\)/i });
+    await user.click(removeAllBtn);
+    const bulkDialog = await screen.findByRole("dialog", { name: /Confirm Remove All Duplicates/i });
+    expect(within(bulkDialog).getByText("KEEP")).toBeInTheDocument();
+    expect(within(bulkDialog).getByText("RECYCLE")).toBeInTheDocument();
+
+    await user.selectOptions(within(bulkDialog).getByLabelText(/Which copy should be kept/i), "shortest_path");
+    await user.click(
+      within(bulkDialog).getByRole("button", { name: /Confirm Move 1 Duplicates to Recycle Bin/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Moved 1 duplicate copy\/copies to Recycle Bin, keeping 1 original file/i),
+      ).toBeInTheDocument();
     });
   });
 

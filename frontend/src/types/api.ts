@@ -203,6 +203,21 @@ export interface ExactDuplicatesResponse {
   total_reclaimable_bytes: number;
 }
 
+export type DuplicateKeepStrategy = "oldest" | "newest" | "shortest_path";
+
+export interface RemoveAllDuplicateFailureOut {
+  path: string;
+  error: string;
+}
+
+export interface RemoveAllDuplicatesResponse {
+  kept_paths: string[];
+  removed_paths: string[];
+  removed_count: number;
+  reclaimed_bytes: number;
+  failures: RemoveAllDuplicateFailureOut[];
+}
+
 export interface TopicFileOut {
   file_id: number;
   filename: string;
